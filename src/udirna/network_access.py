@@ -57,7 +57,7 @@ class NetworkAccess:
             if change.vpn is not None and (vpn is None or not valid_vpn(vpn, self.lan, self.reserved)):
                 raise ValueError()
         except ValueError as error:
-            raise Rejected("Zadej samostatnou privátní síť ve formátu 192.168.200.0/24.", 422) from error
+            raise Rejected("Zadej samostatnou privátní síť ve formátu 192.168.51.0/24.", 422) from error
         with self.engine.lock:
             self.engine.store.save_vpn_network(vpn)
             self.vpn = vpn

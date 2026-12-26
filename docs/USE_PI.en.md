@@ -55,4 +55,6 @@ sudo /opt/udirna/venv/bin/python -m udirna.run backup \
 
 The backup command checks the copy with SQLite. Use a unique destination for each backup because the command replaces an existing destination file. Keep a protected copy of `/etc/udirna` off the card as well. Test restoration on a separate copy in an isolated environment.
 
+For 0.3.1 to 0.3.2, follow the [upgrade, verification and rollback steps](INSTALL_PI.en.md#upgrade).
+
 When no session is active, stop the service, install the new release into the existing environment, and start the service again. Keep the previous release archive for rollback. To restore the database itself, first stop the service and keep a separate copy of the most recent data. Include version numbers, observed behavior, and relevant status in public reports. Keep passwords, keys, private configuration, and history backups in private storage.

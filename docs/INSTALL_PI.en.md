@@ -2,7 +2,20 @@
 
 [Česky](INSTALL_PI.cs.md) · [Overview](../README.en.md)
 
+**Release 0.3.2** · [Download source and checksum](https://github.com/voldzi/Smoker/releases/tag/v0.3.2)
+
+For a new device, start with step 1. If your Pi already runs 0.3.1, go straight to the [upgrade instructions](#upgrade).
+
 This guide sets up a standalone device on a local network. Use 64-bit Raspberry Pi OS Lite with Python 3.11–3.14. A 32-bit installation needs packages compatible with its OS and Python version. Internet access is useful to download dependencies and set the clock during initial setup. Afterward the Pi measures and stores its history locally.
+
+**Download without Git.** Save `udirna-pi-0.3.2.tar.gz` and `udirna-pi-0.3.2.tar.gz.sha256` from the release in the same folder. In step 3 or during an upgrade, you can run these commands instead of cloning. Proceed only after the checksum passes and the archive extracts into a new directory.
+
+```sh
+sha256sum -c udirna-pi-0.3.2.tar.gz.sha256 &&
+mkdir Smoker-0.3.2 &&
+tar -xzf udirna-pi-0.3.2.tar.gz -C Smoker-0.3.2 --strip-components=1 &&
+cd Smoker-0.3.2 && pwd
+```
 
 ## 1. Wire the probes
 
@@ -40,11 +53,11 @@ Check the system date and time before generating certificates. This installation
 
 ## 3. Create a fresh installation
 
-Download the source on the Pi. If you already have a checkout, open its root directory.
+Clone the release into a new directory. The IP address, subnet and probe IDs below are placeholders.
 
 ```sh
-git clone https://github.com/voldzi/Smoker.git
-cd Smoker
+git clone --depth 1 --branch v0.3.2 https://github.com/voldzi/Smoker.git Smoker-0.3.2 &&
+cd Smoker-0.3.2 && pwd
 ```
 
 Create a dedicated environment and a service account.
@@ -55,6 +68,12 @@ sudo install -d -m 0755 /opt/udirna
 sudo python3 -m venv /opt/udirna/venv
 sudo /opt/udirna/venv/bin/python -m pip install -r requirements.lock
 sudo /opt/udirna/venv/bin/python -m pip install --no-deps .
+```
+
+Check that the command prints `0.3.2` before creating the configuration.
+
+```sh
+sudo /opt/udirna/venv/bin/python -I -c 'from udirna import VERSION; print(VERSION)'
 ```
 
 Replace the example IP, subnet, and probe IDs. The name is shown to apps during discovery. The optional time zone uses an IANA name. The setup command refuses to overwrite an existing `/etc/udirna`.
@@ -102,3 +121,67 @@ The web certificate is valid for 397 days after creation. If the app certificate
 Finish the test batch and check **History** for the fuel event. When no session is active, run `sudo systemctl reboot`. After reconnecting, check `systemctl is-active udirna.service avahi-daemon.service`, both fresh readings and the previous history. You can also disconnect the router’s internet uplink while keeping the local network running.
 
 If the web interface is unavailable after a restart, compare `ip -br -4 address` with the installation address. If you see a certificate warning, check the IP, clock and certificate fingerprint before entering the service password.
+
+## Upgrade
+
+These steps cover **0.3.1 → 0.3.2** for a Pi installed with this guide and the `udirna.service` unit. Check the version and service first. Adapt the paths and steps if your setup differs.
+
+```sh
+sudo /opt/udirna/venv/bin/python -I -c 'from udirna import VERSION; print(VERSION)'
+systemctl is-active udirna.service
+```
+
+Finish any active session. Pick a completed batch with one fuel addition in History for the check below. Allow space for a copy of the environment, configuration and database. From your home directory, clone the source into a new folder. Skip `setup_lan init` when upgrading.
+
+```sh
+cd "$HOME" &&
+git clone --depth 1 --branch v0.3.2 https://github.com/voldzi/Smoker.git Smoker-0.3.2 &&
+cd Smoker-0.3.2 && pwd
+```
+
+Run the entire block from `Smoker-0.3.2`. It builds the wheel and creates a private backup first. **Record the printed backup path** for rollback. The backup command checks the integrity of the SQLite copy. The service stops only for package replacement. Both releases use the same dependencies.
+
+```sh
+(
+  set -eu
+  python3 -m venv .build
+  .build/bin/python -m pip wheel --no-deps --wheel-dir dist .
+  wheel="$PWD/dist/udirna_core-0.3.2-py3-none-any.whl"
+  test -f "$wheel"
+  python=/opt/udirna/venv/bin/python
+  sudo "$python" -I -c 'from udirna import VERSION; assert VERSION == "0.3.1", VERSION'
+  backup=$(sudo mktemp -d /var/backups/udirna-0.3.1.XXXXXXXX)
+  echo "$backup"
+  sudo cp -a /etc/udirna "$backup/config"
+  sudo cp -a /opt/udirna/venv "$backup/venv"
+  sudo "$python" -I -m udirna.run backup /var/lib/udirna/udirna.sqlite "$backup/history.sqlite"
+  sudo systemctl stop udirna.service
+  sudo "$python" -I -m pip install --no-index --no-deps "$wheel"
+  sudo "$python" -I -m pip check
+  sudo "$python" -I -c 'from udirna import VERSION; assert VERSION == "0.3.2", VERSION'
+  sudo systemctl start udirna.service
+  systemctl is-active udirna.service
+)
+```
+
+The service should be `active` and the version command should print `0.3.2`. Verify both live readings, the original probe IDs and access from an already paired app if you use one. In **History**, open the chosen batch, select **Around refuelling** and expand the view to the entire loaded window if needed. Step through all windows. Check for the session start, one fuel addition and the end of the session. The fix reads existing records without migrating the database.
+
+### Roll back to the previous version
+
+If package installation or startup fails, check `sudo journalctl -u udirna.service -n 40`. Only run the next block if the backup completed. Replace the example path on the `backup=` line with the exact path printed during the upgrade. This restores the application environment and keeps the current data and certificates in place.
+
+```sh
+(
+  set -eu
+  backup=/var/backups/udirna-0.3.1.XXXXXXXX
+  sudo test -x "$backup/venv/bin/python"
+  sudo test ! -e /opt/udirna/venv-failed-0.3.2
+  sudo systemctl stop udirna.service
+  sudo mv -T /opt/udirna/venv /opt/udirna/venv-failed-0.3.2
+  sudo cp -a "$backup/venv" /opt/udirna/venv
+  sudo systemctl start udirna.service
+  systemctl is-active udirna.service
+)
+```
+
+Recheck version `0.3.1`, both fresh readings and History. The backup contains private keys and credentials. Keep it outside the public repository and protect the off-card copy too. [Data management](USE_PI.en.md)

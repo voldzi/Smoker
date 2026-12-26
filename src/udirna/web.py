@@ -146,7 +146,7 @@ def network_panel(setting: NetworkSetting) -> str:
     vpn = html.escape(setting.vpn or "", quote=True)
     summary = (text(
         '<h2>Povolené sítě</h2><p>Domácí síť <strong>{0}</strong></p><details><summary>Jak nastavit '
-        'přístup přes VPN?</summary><p>Zadej síť přidělovanou klientům VPN. Například 192.168.200.0/24. '
+        'přístup přes VPN?</summary><p>Zadej síť přidělovanou klientům VPN. Například 192.168.51.0/24. '
         'Nastavení platí pro mobilní API i tento web. Změnu ulož z domácí sítě.</p></details>',
         lan
     ))
@@ -154,7 +154,7 @@ def network_panel(setting: NetworkSetting) -> str:
         return summary + text('<p>Síť VPN <strong>{0}</strong></p>', vpn or text('Vypnutá'))
     return (summary + text(
         '<form id="networks"><label for="vpn-cidr">Síť VPN</label><input id="vpn-cidr" value="{0}" '
-        'placeholder="192.168.200.0/24" maxlength="18" spellcheck="false" autocapitalize="off" '
+        'placeholder="192.168.51.0/24" maxlength="18" spellcheck="false" autocapitalize="off" '
         'aria-describedby="vpn-hint"><p id="vpn-hint">Prázdné pole vypne přístup přes VPN.</p><p '
         'id="vpn-state">VPN přístup {1}</p><div class="history-controls"><button type="submit">Uložit '
         'povolené sítě</button><button type="button" id="vpn-stop">Vypnout VPN '
@@ -500,7 +500,8 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
             if samples["next_after"] is None:
                 end = engine.stamp(engine.now()) if engine.active() and engine.session["id"] == identifier else session.get("finished")
             windows = event_windows(samples["items"], before, end)
-            events = session_events(engine, identifier, event_after, 80, windows=windows)
+            events = session_events(engine, identifier, event_after, 80, windows=windows,
+                                    final_window=samples["next_after"] is None)
         return {"samples": samples, "events": events, "profile": session.get("profile", "smoker"),
                 "unknown_gap": session.get("unknown_gap", False)}
 

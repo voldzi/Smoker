@@ -4,6 +4,10 @@
 
 [English](README.en.md) · [Instalace na Pi](docs/INSTALL_PI.cs.md) · [Nastavení a nápověda](docs/USE_PI.cs.md) · [Licence MIT](LICENSE)
 
+**[Verze 0.3.2](https://github.com/voldzi/Smoker/releases/tag/v0.3.2)** · [Aktualizace z 0.3.1](docs/INSTALL_PI.cs.md#aktualizace)
+
+Webová historie teď ukáže konec seance i tehdy, když ho Pi zapsalo až po zastavení časomíry. Oprava platí také pro starší dávky. Uložené teploty, přiřazení sond a párování zůstávají zachované.
+
 ![Český přehled testovací dávky Pastrami. Obě sondy, stáří měření, záznam přiložení a pracovní teploty.](docs/images/monitor.cs.png)
 
 *Web přímo ze simulátoru. Simulátor má záměrně neověřený kalendářní čas, délku seance měří nezávisle.*
@@ -23,10 +27,10 @@
 Na macOS nebo Linuxu potřebuješ Git, Python **3.11 až 3.14** a modul `venv`. Příkazy spusť ve stejném terminálu. Simulátor naslouchá jen na tomto počítači.
 
 ```sh
-git clone https://github.com/voldzi/Smoker.git
-cd Smoker
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.lock
+git clone --depth 1 --branch v0.3.2 https://github.com/voldzi/Smoker.git Smoker-0.3.2 &&
+cd Smoker-0.3.2 &&
+python3 -m venv .venv &&
+.venv/bin/python -m pip install -r requirements.lock &&
 PYTHONPATH=src .venv/bin/python -m simulator.run --speed 30
 ```
 

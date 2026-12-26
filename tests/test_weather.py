@@ -10,7 +10,7 @@ def test_weather_location_archive_and_export(rig):
     salt = "01" * 16
     client = TestClient(service_app(rig.engine, origin, None, salt, password_hash("service-test", salt), None),
                         base_url=origin, headers={"Origin": origin})
-    site = {"name": "Zkušební místo", "latitude": 50.0755, "longitude": 14.4378}
+    site = {"name": "Zkušební místo", "latitude": 0.125, "longitude": -0.25}
     assert client.post("/weather/location", json={"location": site}).status_code == 401
     assert client.post("/login", json={"password": "service-test"}).status_code == 200
     assert client.post("/weather/location", json={"location": site | {"latitude": 99}}).status_code == 422

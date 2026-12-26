@@ -4,6 +4,10 @@
 
 [Česky](README.md) · [Install on a Pi](docs/INSTALL_PI.en.md) · [Settings and help](docs/USE_PI.en.md) · [MIT license](LICENSE)
 
+**[Version 0.3.2](https://github.com/voldzi/Smoker/releases/tag/v0.3.2)** · [Upgrade from 0.3.1](docs/INSTALL_PI.en.md#upgrade)
+
+History now shows the end of a session even when the event was logged just after the timer stopped. The fix also applies to past batches. Saved readings, probe assignments and pairing stay intact.
+
 ![Simulator showing an active Pastrami batch, both probe readings, sample ages, fuel controls and temperature limits.](docs/images/monitor.en.png)
 
 *The web interface running in the simulator. The demo deliberately flags the wall clock as unverified. Session duration is measured separately.*
@@ -23,10 +27,10 @@
 On macOS or Linux, install Git, Python **3.11–3.14** and the `venv` module. Run these commands in the same terminal. The demo listens only on your computer.
 
 ```sh
-git clone https://github.com/voldzi/Smoker.git
-cd Smoker
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.lock
+git clone --depth 1 --branch v0.3.2 https://github.com/voldzi/Smoker.git Smoker-0.3.2 &&
+cd Smoker-0.3.2 &&
+python3 -m venv .venv &&
+.venv/bin/python -m pip install -r requirements.lock &&
 PYTHONPATH=src .venv/bin/python -m simulator.run --speed 30
 ```
 

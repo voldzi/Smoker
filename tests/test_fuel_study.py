@@ -25,7 +25,7 @@ def test_catalog_analogues_prefer_stable_id_and_accept_legacy_name():
 def test_refuel_censors_forecast_and_threshold_creates_result(rig):
     rig.engine.time_quality = lambda: "trusted"
     session = rig.warm()
-    rig.db.set_weather_location({"name": "Zkouška", "latitude": 50.12, "longitude": 17.38})
+    rig.db.set_weather_location({"name": "Zkouška", "latitude": 0.0, "longitude": 0.0})
     place = rig.db.weather_location()
     epoch = int(rig.clock.epoch())
     rig.db.save_weather(place["id"], {"observed_utc": epoch, "fetched_utc": epoch,

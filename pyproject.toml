@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "udirna-core"
-version = "0.3.1"
+version = "0.3.2"
 description = "Self-hosted Raspberry Pi thermometer for smokers and saunas"
 readme = "README.en.md"
 license = {file = "LICENSE"}

@@ -55,4 +55,6 @@ sudo /opt/udirna/venv/bin/python -m udirna.run backup \
 
 Příkaz kontroluje integritu kopie pomocí SQLite. Při dalším spuštění stejný cíl přepíše, proto použij pro každou zálohu vlastní název. Uchovej i chráněnou kopii adresáře `/etc/udirna` mimo kartu. Pro ověření obnovy pracuj s kopií v odděleném prostředí.
 
+Pro přechod z 0.3.1 na 0.3.2 použij [postup se zálohou, kontrolou a návratem](INSTALL_PI.cs.md#aktualizace).
+
 Mimo aktivní dávku zastav službu, nainstaluj nové vydání do stávajícího prostředí a službu znovu spusť. Pro návrat použij archiv předchozího vydání. Při obnově samotné databáze službu nejprve zastav a odděleně zachovej její poslední data. Do veřejných hlášení problémů patří verze, popis a relevantní stav. Konfigurace obsahující hesla, klíče a zálohu historie patří do soukromého úložiště.

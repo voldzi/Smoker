@@ -324,14 +324,25 @@ def test_running_measurement_uses_new_cadence_and_keeps_in_flight_sample(rig):
     asyncio.run(asyncio.wait_for(verify(), timeout=5))
 
 
-def test_history_is_read_only_and_indexes_events_by_sample_window(rig):
+def test_history_is_read_only_and_indexes_events_by_sample_window(rig, monkeypatch):
     identifier = rig.warm()
     rig.engine.intervene(identifier, "refuel", None)
     for i in range(110):
         rig.tick(81, 10)
     rig.engine.intervene(identifier, "door", None)
     rig.tick(None, 11)
+    # A real clock advances between freezing the duration and recording the audit row.
+    record = rig.engine.record
+
+    def delayed_finish(event, **data):
+        if event == "session_finished":
+            rig.clock.step(0.001)
+        record(event, **data)
+
+    monkeypatch.setattr(rig.engine, "record", delayed_finish)
     assert action(client(rig), f"/sessions/{identifier}/finish", "history-finish").status_code == 200
+    rig.engine.record("settings_changed")
+    rig.engine._save()
     origin = "http://192.168.50.20:8080"
     password = "history-test-password"
     salt = "a0" * 16
@@ -346,12 +357,15 @@ def test_history_is_read_only_and_indexes_events_by_sample_window(rig):
     assert len(first["samples"]["items"]) == 240 and cursor
     assert all(row["session_elapsed_s"] is not None for row in first["samples"]["items"])
     assert "refuel" in [event["reason"] for event in first["events"]["items"]]
+    assert "session_finished" not in [event["kind"] for event in first["events"]["items"]]
     latter = web.get(route, params={"after": cursor}).json()
     assert latter["samples"]["next_after"] is None
     assert all(row["seq"] > cursor for row in latter["samples"]["items"])
     assert "door" in [event["reason"] for event in latter["events"]["items"]]
     assert latter["samples"]["items"][-2]["quality"] == "error"
-    assert "session_finished" in [event["kind"] for event in latter["events"]["items"]]
+    kinds = [event["kind"] for event in latter["events"]["items"]]
+    assert kinds.count("session_finished") == 1
+    assert kinds[-1] == "session_finished"
     assert web.get(f"/export/{identifier}/csv").status_code == 200
     assert web.post(API + "/config/measurement", json={"revision": 1, "interval_s": 3},
                     headers={"Origin": origin}).status_code == 404
@@ -455,14 +469,14 @@ def test_lan_listener_checks_source_host_and_token(rig):
     from udirna.run import LANMobileRuntime
 
     lan = LANMobileRuntime(ip="192.168.18.25", clients="192.168.18.0/24",
-                           vpn_clients="192.168.200.0/24",
+                           vpn_clients="192.168.51.0/24",
                            token=TOKEN, certificate="/tmp/lan-cert.pem",
                            private_key="/tmp/lan-key.pem")
     app = mobile_app(rig.engine, lan, clients=lan.client_networks)
     origin = "https://192.168.18.25:8444"
     approved = TestClient(app, base_url=origin, client=("192.168.18.26", 55000))
     external = TestClient(app, base_url=origin, client=("192.168.19.26", 55000))
-    vpn = TestClient(app, base_url=origin, client=("192.168.200.26", 55000))
+    vpn = TestClient(app, base_url=origin, client=("192.168.51.26", 55000))
     endpoint = API + "/status"
     credentials = {"Authorization": f"Bearer {TOKEN}"}
     assert approved.get(endpoint).status_code == 401
@@ -484,10 +498,10 @@ def test_lan_web_requires_local_origin_and_secure_session(rig):
     origin = "https://192.168.18.25:8445"
     salt = "01" * 16
     app = service_app(rig.engine, origin, None, salt, password_hash("service-test", salt), None,
-                      clients=(IPv4Network("192.168.18.0/24"), IPv4Network("192.168.200.0/24")))
+                      clients=(IPv4Network("192.168.18.0/24"), IPv4Network("192.168.51.0/24")))
     local = TestClient(app, base_url=origin, client=("192.168.18.26", 51000))
     outside = TestClient(app, base_url=origin, client=("192.168.19.26", 51000))
-    vpn = TestClient(app, base_url=origin, client=("192.168.200.26", 51000))
+    vpn = TestClient(app, base_url=origin, client=("192.168.51.26", 51000))
     assert local.get("/monitor", follow_redirects=False).status_code == 303
     assert outside.get("/").status_code == 403
     assert local.post("/login", headers={"Origin": "https://other.invalid"}, json={"password": "service-test"}).status_code == 403
@@ -506,11 +520,11 @@ def test_network_settings_shared_between_web_and_mobile(rig):
     from udirna.run import LANMobileRuntime
     from udirna.store import Store
 
-    lan = LANMobileRuntime(ip="192.168.18.25", clients="192.168.18.0/24", vpn_clients="192.168.200.0/24",
+    lan = LANMobileRuntime(ip="192.168.18.25", clients="192.168.18.0/24", vpn_clients="192.168.51.0/24",
                            token=TOKEN, certificate="/tmp/lan-cert.pem", private_key="/tmp/lan-key.pem")
     access = NetworkAccess(rig.engine, lan.clients, lan.vpn_clients)
     home_peer = ("192.168.18.26", 51000)
-    vpn_peer = ("192.168.200.26", 51000)
+    vpn_peer = ("192.168.51.26", 51000)
     mobile = mobile_app(rig.engine, lan, clients=access.networks, network_access=access)
     native = TestClient(mobile, base_url="https://192.168.18.25:8444", client=home_peer)
     remote = TestClient(mobile, base_url="https://192.168.18.25:8444", client=vpn_peer)
@@ -524,7 +538,7 @@ def test_network_settings_shared_between_web_and_mobile(rig):
 
     assert native.get(endpoint).status_code == 401
     assert native.get(endpoint, headers=auth).json() == {
-        "lan": "192.168.18.0/24", "vpn": "192.168.200.0/24", "can_edit": True,
+        "lan": "192.168.18.0/24", "vpn": "192.168.51.0/24", "can_edit": True,
     }
     assert remote.get(endpoint, headers=auth).json()["can_edit"] is False
     assert remote.post(endpoint, headers=auth, json={"vpn": None}).status_code == 403
@@ -532,13 +546,13 @@ def test_network_settings_shared_between_web_and_mobile(rig):
         assert native.post(endpoint, headers=auth, json={"vpn": bad}).status_code == 422
     assert browser.post("/networks", json={"vpn": None}).status_code == 401
     assert browser.post("/login", json={"password": "service-test"}).status_code == 200
-    assert 'value="192.168.200.0/24"' in browser.get("/").text
+    assert 'value="192.168.51.0/24"' in browser.get("/").text
     assert browser.post("/networks", json={"vpn": None}).json()["vpn"] is None
     assert remote.get(endpoint, headers=auth).status_code == 403
     reopened = Store(rig.engine.store.path)
     try:
         assert reopened.vpn_network(lan.vpn_clients) is None
-        assert native.post(endpoint, headers=auth, json={"vpn": "192.168.200.0/24"}).status_code == 200
+        assert native.post(endpoint, headers=auth, json={"vpn": "192.168.51.0/24"}).status_code == 200
         assert reopened.vpn_network(None) == lan.vpn_clients
     finally:
         reopened.db.close()

@@ -188,7 +188,8 @@ class Store:
         return self.db.execute("SELECT MAX(seq) FROM events WHERE session_id=?", (identifier,)).fetchone()[0] or 0
 
     def event_page(self, identifier: str, after: int, count: int, *, finished: bool,
-                   windows: dict[str, tuple[float, float]] | None = None) -> list[tuple[int, dict]]:
+                   windows: dict[str, tuple[float, float]] | None = None,
+                   final_window: bool = False) -> list[tuple[int, dict]]:
         """Načte omezenou část auditu se stabilní identitou z databáze."""
         end = SQLITE_SEQUENCE_MAX
         if finished:
@@ -196,11 +197,20 @@ class Store:
             # Zápis Engine.record ukládá typ jako první položku kompaktního auditu.
             marker = encoded({"event": "session_finished"})[:-1] + ",*"
             finishing = self.db.execute(
-                "SELECT seq FROM events WHERE session_id=? AND payload GLOB ? ORDER BY seq DESC LIMIT 1",
+                "SELECT seq, payload FROM events WHERE session_id=? AND payload GLOB ? ORDER BY seq DESC LIMIT 1",
                 (identifier, marker),
             ).fetchone()
             if finishing:
                 end = finishing[0]
+                # The audit marker is written just after the duration is frozen.
+                # Extend only its boot on the last page. The sequence bound still
+                # excludes later activity even if it has the same timestamp.
+                if final_window and windows:
+                    stamp = json.loads(finishing[1])
+                    boot, at = stamp.get("boot_id"), stamp.get("monotonic_s")
+                    if boot in windows and at is not None:
+                        start, stop = windows[boot]
+                        windows = {**windows, boot: (start, max(stop, at))}
         sql = "SELECT seq, payload FROM events WHERE session_id=? AND seq>? AND seq<=?"
         parameters = [identifier, after, end]
         if windows is not None:

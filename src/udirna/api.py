@@ -269,13 +269,14 @@ def session_samples(engine: Engine, identifier: str, after: int, limit: int):
             "next_after": items[limit - 1]["seq"] if len(items) > limit else None}
 
 
-def session_events(engine: Engine, identifier: str, after: int, limit: int, *, windows=None):
+def session_events(engine: Engine, identifier: str, after: int, limit: int, *, windows=None, final_window=False):
     """Stránkuje audit seance i tehdy, když část událostí není veřejná."""
     with engine.lock:
         session = engine.store.session(identifier)
         if not session:
             raise Rejected("Seance nebyla nalezena.", 404)
-        rows = engine.store.event_page(identifier, after, limit + 1, finished=session["state"] == "FINISHED", windows=windows)
+        rows = engine.store.event_page(identifier, after, limit + 1, finished=session["state"] == "FINISHED",
+                                       windows=windows, final_window=final_window)
     items = [event for sequence, record in rows[:limit]
              if (event := history_event(sequence, record, session["started"])) is not None]
     return HistoryEventPage(items=items, next_after=rows[limit - 1][0] if len(rows) > limit else None)
