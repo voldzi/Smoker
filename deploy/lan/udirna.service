@@ -1,0 +1,26 @@
+[Unit]
+Description=Udirna local temperature monitor / Místní teploměr Udírna
+After=network.target
+
+[Service]
+Type=simple
+User=udirna
+Group=udirna
+StateDirectory=udirna
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/udirna/venv/bin/python -m udirna.run serve /etc/udirna/runtime.json
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target

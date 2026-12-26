@@ -1,0 +1,10 @@
+{
+  "device_id": "example-smoker",
+  "broker": "broker.example.invalid",
+  "port": 8883,
+  "tls": true,
+  "username": "udirna",
+  "password": "",
+  "ca_file": null,
+  "language": "cs"
+}
