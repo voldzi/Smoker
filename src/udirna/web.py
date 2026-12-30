@@ -21,6 +21,8 @@ from pydantic import Field
 from .api import (ClockChange, Identifier, LimitsChange, ProbeAssignment, ProfileChange, error_response, export_session,
                   probe_inventory, session_events, session_index, session_samples, set_limits, set_probe_roles,
                   storage_error, synchronize_clock)
+from .procedure import Guide, Advance
+from .expert import Annotation, annotate, report
 from .engine import Engine, Rejected
 from .fuel_study import adaptive_summary, study_summary
 from .i18n import LANGUAGES, language, local_zone, localized, preferred_language, script, text
@@ -49,7 +51,7 @@ class Login(StrictModel):
 
 
 class SessionAction(StrictModel):
-    action: Literal["start", "finish", "resume", "refuel", "door"]
+    action: Literal["start", "finish", "resume", "refuel", "door", "enough"]
     request_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     batch: BatchDetails | None = None
     session_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
@@ -264,6 +266,7 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
     static_assets = {
         "/service.css": (STYLE, "text/css"),
         "/service.js": (SCRIPT, "text/javascript"),
+        "/expert.js": (Path(__file__).with_name("expert.js").read_text(), "text/javascript"),
         "/history.js": (HISTORY_SCRIPT, "text/javascript"),
     }
     etags = {path: '"' + hashlib.sha256(body.encode()).hexdigest() + '"'
@@ -300,7 +303,7 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
                 length = int(request.headers.get("content-length", ""))
             except ValueError:
                 length = 0
-            if not 1 <= length <= 2048:
+            if not 1 <= length <= (4096 if request.url.path == "/guide" else 2048):
                 return JSONResponse({"detail": text('Neplatná velikost požadavku.')}, 413)
         response = await call_next(request)
         response.headers.setdefault("Cache-Control", "no-store")
@@ -315,6 +318,7 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
         return Response(translations[language.get()], media_type="text/javascript")
 
     @app.get("/service.js")
+    @app.get("/expert.js")
     @app.get("/history.js")
     @app.get("/service.css")
     async def asset(request: Request):
@@ -583,6 +587,37 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
         with engine.lock:
             status = engine.status()
             return history_page(session_index(engine)["items"], status["session"]["id"])
+
+    @app.get("/guide")
+    def guide(request: Request):
+        if not auth.accepted(request):
+            raise Rejected("Nejprve se přihlas.", 401)
+        with engine.lock:
+            return engine.guide.model_dump()
+
+    @app.post("/guide")
+    def update_guide(request: Request, body: Guide):
+        if not auth.accepted(request):
+            raise Rejected("Nejprve se přihlas.", 401)
+        return engine.mutate(secrets.token_hex(16), "guide", lambda: engine.plan(body))
+
+    @app.post("/advance/{identifier}")
+    def phase(request: Request, identifier: Identifier, body: Advance):
+        if not auth.accepted(request):
+            raise Rejected("Nejprve se přihlas.", 401)
+        return engine.mutate(secrets.token_hex(16), "advance", lambda: engine.advance(identifier, body.phase))
+
+    @app.get("/expert/{identifier}")
+    def expert(request: Request, identifier: Identifier):
+        if not auth.accepted(request):
+            raise Rejected("Nejprve se přihlas.", 401)
+        return report(engine.store.path, identifier)
+
+    @app.post("/journal/{identifier}")
+    def journal_action(request: Request, identifier: Identifier, body: Annotation):
+        if not auth.accepted(request):
+            raise Rejected("Nejprve se přihlas.", 401)
+        return engine.mutate(secrets.token_hex(16), "journal", lambda: annotate(engine, identifier, body))
 
     @app.get("/monitor/snapshot", response_class=HTMLResponse)
     def refresh_monitor(request: Request):

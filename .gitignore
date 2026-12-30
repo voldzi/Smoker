@@ -37,3 +37,6 @@ build/
 *.log
 *.tar.gz
 *.zip
+
+# Private device test evidence, signed builds and local test fixtures
+/output/

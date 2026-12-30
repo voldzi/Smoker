@@ -61,6 +61,8 @@ class Store:
                            WHERE payload GLOB '{"event":"fuel_forecast_result",*'""")
         self.db.execute("""CREATE INDEX IF NOT EXISTS events_fuel_response ON events(seq)
                            WHERE payload GLOB '{"event":"fuel_response",*'""")
+        self.db.execute("""CREATE INDEX IF NOT EXISTS events_journal ON events(session_id)
+                           WHERE payload GLOB '{"event":"journal",*'""")
         self.db.execute("CREATE TABLE IF NOT EXISTS network_settings "
                         "(id INTEGER PRIMARY KEY CHECK (id = 1), vpn TEXT)")
         # Version 0.3.2 strictly validates equipment.settings and rewrites it on
@@ -93,7 +95,9 @@ class Store:
             "WHERE json_extract(s.payload,'$.state')='FINISHED' "
             "AND coalesce(json_extract(s.payload,'$.history_incomplete'),0)=0 "
             "AND coalesce(json_extract(s.payload,'$.unknown_gap'),0)=0 "
-            """AND e.payload GLOB '{"event":"fuel_response",*' ORDER BY e.seq DESC LIMIT 200"""
+            """AND NOT EXISTS (SELECT 1 FROM events j WHERE j.session_id=e.session_id
+               AND j.payload GLOB '{"event":"journal",*' AND json_extract(j.payload,'$.invalidate')=1)
+               AND e.payload GLOB '{"event":"fuel_response",*' ORDER BY e.seq DESC LIMIT 200"""
         )
         return [json.loads(row[0]) for row in rows]
 
@@ -103,7 +107,9 @@ class Store:
             "WHERE e.session_id<>? AND json_extract(s.payload,'$.state')='FINISHED' "
             "AND coalesce(json_extract(s.payload,'$.history_incomplete'),0)=0 "
             "AND coalesce(json_extract(s.payload,'$.unknown_gap'),0)=0 "
-            """AND e.payload GLOB '{"event":"fuel_forecast_result",*' ORDER BY e.seq DESC LIMIT 200""",
+            """AND NOT EXISTS (SELECT 1 FROM events j WHERE j.session_id=e.session_id
+               AND j.payload GLOB '{"event":"journal",*' AND json_extract(j.payload,'$.invalidate')=1)
+               AND e.payload GLOB '{"event":"fuel_forecast_result",*' ORDER BY e.seq DESC LIMIT 200""",
             (exclude_session,),
         )
         return [json.loads(row[0]) for row in rows]

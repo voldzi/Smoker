@@ -13,6 +13,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import VERSION
+from .auxiliary import DoorDebounce, sauna_tick, sauna_door, sauna_status
+from .procedure import Guide, context as model_context, personal, cooling, progress
 from .fuel_study import MAX_FOLLOWUP_S, analogue_prediction, weather_context
 from .advice import Response, power_state, recommend
 from .analytics import Trend, fit
@@ -69,6 +71,9 @@ class Engine:
         self.fuel_next_after = 0.0
         self.response = None
         self.responses = store.fuel_responses()
+        self.extras = {}
+        self.door = DoorDebounce()
+        self.sauna_times = []
         self.samples = {}
         self.last_success = {}
         self.last_value = {}
@@ -79,6 +84,7 @@ class Engine:
         self.events = []
         self._rows = []
         previous = store.restore()
+        self.guide = Guide.model_validate((previous or {}).get("guide", {}))
         self.profile: Profile = previous.get("profile", "smoker") if previous else "smoker"
         self.settings = Settings.model_validate(previous["settings"]) if previous else settings
         self.probe_roles_confirmed = previous.get("probe_roles_confirmed", False) if previous else False
@@ -132,7 +138,7 @@ class Engine:
 
     def _save(self, request=None):
         """Potvrdí stav a audit společně; při chybě signalizuje výpadek historie."""
-        state = {"settings": self.settings.model_dump(), "profile": self.profile, "revision": self.revision, "seq": self.seq,
+        state = {"guide": self.guide.model_dump(), "settings": self.settings.model_dump(), "profile": self.profile, "revision": self.revision, "seq": self.seq,
                  "probe_roles_confirmed": self.probe_roles_confirmed,
                  "sample_seq": self.sample_seq, "boot_id": self.boot_id, "session": self.session,
                  "alarms": self.alarms, "test_notice": self.test_notice,
@@ -159,7 +165,7 @@ class Engine:
                 if replay[0] != fingerprint:
                     raise Rejected("Klíč požadavku už patří jiné operaci.")
                 return replay[1]
-            fields = ("settings", "profile", "revision", "seq", "session", "alarms", "test_notice",
+            fields = ("extras", "door", "sauna_times", "guide", "settings", "profile", "revision", "seq", "session", "alarms", "test_notice",
                       "warm_since", "points", "analysis", "delta_analysis", "fuel_case", "fuel_next_after", "samples", "response", "responses",
                       "last_success", "last_value", "events", "probe_roles_confirmed")
             old = {key: copy.deepcopy(getattr(self, key)) for key in fields}
@@ -172,7 +178,7 @@ class Engine:
                 self.__dict__.update(old)
                 raise
 
-    def ingest(self, results: dict, health: dict | None = None):
+    def ingest(self, results: dict, health: dict | None = None, extra=None):
         """Zpracuje obě sondy a zapíše výsledky i přechody atomicky."""
         with self.lock:
             now = self.now()
@@ -196,6 +202,9 @@ class Engine:
                     if alarm["phase"] == "PENDING":
                         alarm["phase"] = "NORMAL"
                     alarm["clear_since"] = None
+                if self.session and "sauna" in self.session:
+                    self.session["sauna"].pop("warming_since", None)
+                    self.session["sauna"].pop("return_since", None)
                 self.record("measurement_cycle_gap", gap_s=now - self.last_attempt)
             for role in ROLES:
                 reading = results.get(role, Reading(None, "missing_reading"))
@@ -206,6 +215,20 @@ class Engine:
                 self._track(role, reading, now)
             self.last_attempt = now
             self._append_points(now)
+            self.extras = {}
+            if (self.guide.extras and extra and self.time_quality() != "unverified"
+                    and 0 <= self.clock.epoch()-extra[0] <= 20):
+                timestamp, readings = extra
+                self.extras = {"timestamp":timestamp, **readings}
+                if self.profile == "sauna":
+                    for key in ("core_c","firebox_c"):
+                        self.extras.pop(key,None)
+                if (self.door.update(timestamp, readings.get("door_open")) and self.active()
+                        and self.session["state"] in {"WARMUP","MONITORING"}):
+                    self.intervene(self.session["id"], "door", request_id="sensor")
+            else:
+                self.door = DoorDebounce()
+            sauna_tick(self, now)
             self._evaluate(now)
             try:
                 self.observe_response(now)
@@ -221,6 +244,7 @@ class Engine:
                 if not self.recording_paused:
                     self._rows.append({"seq": self.sample_seq, "session_id": active_id, "profile": self.profile,
                                        "session_elapsed_s": elapsed, **self.samples[role],
+                                       **({"extras":self.extras} if role == "chamber" and self.extras else {}),
                                        "delta_c": self.delta(now) if role == "chamber" else None})
             try:
                 self._save()
@@ -300,9 +324,11 @@ class Engine:
             return
         result = self.response.observe(now, current, self.settings.maximum_c)
         if result is not None:
+            result.update(model_context(self, self.response.initial, self.response.ambient))
+            result.update(self.response.evidence or {})
             self.record("fuel_response", **result)
-            if not self.session.get("history_incomplete") and not self.session.get("unknown_gap"):
-                self.responses = [result, *self.responses[:199]]
+            if not any(self.session.get(key) for key in ("history_incomplete", "unknown_gap", "lessons_invalid")):
+                self.responses = [result | {"session_id": self.session["id"]}, *self.responses[:199]]
             self.response = None
 
     def censor_fuel(self, reason, now):
@@ -323,6 +349,13 @@ class Engine:
             return
         if self.fuel_case is not None:
             case = self.fuel_case
+            if case["revision"] == self.revision and case.get("slope") is not None:
+                seconds = now - case["start_s"]
+                for minute in (2, 5, 10):
+                    if minute not in case["scored"] and minute*60 <= seconds < minute*60+self.settings.interval_s*2:
+                        case["scored"].append(minute)
+                        self.record("horizon_score", forecast_id=case["id"], minute=minute,
+                                    error_c=round(current-case["chamber_c"]-case["slope"]*seconds/60, 2))
             if (case["session_id"] != self.session["id"] or case["revision"] != self.revision
                     or now - case["start_s"] > MAX_FOLLOWUP_S):
                 self.censor_fuel("configuration_or_timeout", now)
@@ -354,6 +387,8 @@ class Engine:
                 "chamber_volume_l": batch.get("chamber_volume_l"),
                 "chamber_c": current, "ambient_c": self.current("ambient", now)["value_c"], "weather": weather}
         shadow, matches = analogue_prediction(case, self.store.fuel_results(self.session["id"])) if weather else (None, 0)
+        case.update(slope=self.analysis.slope_c_min, scored=[], cooling_min=cooling(case, self.analysis.slope_c_min),
+                    rig=self.guide.revision, phase=self.session.get("phase_index"))
         case.update(shadow_min=shadow, comparable_sessions=matches, advice=recommend(self, now))
         if "limit_min" in case["advice"]:
             case["comparison"] = dict(offset_min=0, baseline_min=case["baseline_min"],
@@ -407,7 +442,10 @@ class Engine:
             return
         below = current < config.minimum_c
         forecast = self.analysis.time_to_min_min
-        imminent = forecast is not None and forecast <= config.horizon_min
+        # Begin confirmation early enough to include both travel and first response.
+        lead = recommend(self, now).get("lead_s")
+        imminent = ((forecast is not None and forecast <= config.horizon_min)
+                    or (lead is not None and lead <= config.refuel_delay_s + config.interval_s))
         protected = protection is not None and now < protection
         previous = self.alarms["REFUEL"].get("reason")
         recovered = current > config.minimum_c + config.lower_hysteresis_c and not imminent
@@ -415,7 +453,7 @@ class Engine:
                         delay=config.refuel_delay_s, clear_delay=120 if previous == "below_minimum" else 30,
                         reason="below_minimum" if below else "forecast")
         if self.alarms["REFUEL"]["phase"] == "ACTIVE" and below and previous == "forecast":
-            self.alarms["REFUEL"]["reason"] = "below_minimum"
+            self.alarms["REFUEL"].update(reason="below_minimum", acknowledged=False, dispatch=None, next_dispatch=None, dispatch_state=None)
             self.record("alarm_reason_changed", alarm_id=self.alarms["REFUEL"]["id"], reason="below_minimum")
 
     def _condition(self, kind, triggered, cleared, now, delay=0, clear_delay=0, reason=None):
@@ -497,6 +535,8 @@ class Engine:
                 raise Rejected("Před změnou profilu dokonči seanci.")
             previous = self.profile
             self.profile = profile
+            self.extras = {}
+            self.door = DoorDebounce()
             # The completed session remains in SQLite. Avoid carrying its batch,
             # fuel receipt and elapsed time into the other profile's dashboard.
             self.session = None
@@ -508,6 +548,26 @@ class Engine:
             self._refresh_analysis(self.now())
             self.record("profile_changed", previous=previous, profile=profile)
         return {"profile": self.profile}
+
+    def plan(self, guide):
+        if self.active() or guide.revision != self.guide.revision:
+            raise Rejected("Nejprve ukonči měření nebo obnov postup.")
+        self.extras = {}
+        self.door = DoorDebounce()
+        self.guide = guide.model_copy(update={"revision": guide.revision + 1})
+        self.record("guide_saved", guide=self.guide.model_dump())
+        return self.guide.model_dump()
+
+    def advance(self, identifier, expected):
+        self.require_session(identifier, {"MONITORING", "WARMUP"})
+        index = self.session.get("phase_index")
+        if index != expected or index + 1 >= len(self.session["guide"]["phases"]):
+            raise Rejected("Fáze se změnila nebo už je poslední.")
+        self.cancel_response("phase")
+        self.censor_fuel("phase", self.now())
+        self.session.update(phase_index=index+1, phase_at=self.session_elapsed(self.now()), phase_notified=False)
+        self.record("phase_started", index=index+1)
+        return self.public_session(self.now())
 
     def start(self, batch=None) -> dict:
         """Vytvoří novou seanci až po potvrzení mezí a platném hlavním měření."""
@@ -529,6 +589,15 @@ class Engine:
                         "elapsed_s": 0, "segment_start": now, "protection_until": None,
                         "unknown_gap": False, "history_incomplete": False, "planned_notice": False}
         self.warm_since = None
+        self.session["guide"] = self.guide.model_dump()
+        if self.profile == "sauna":
+            self.sauna_times = [s["sauna"] for s in self.store.sessions() if s.get("profile") == "sauna"
+                and s["state"] == "FINISHED" and not s.get("unknown_gap") and not s.get("history_incomplete")
+                and s.get("guide", {}).get("revision") == self.guide.revision
+                and s.get("sauna", {}).get("reached_s") is not None and s["sauna"].get("initial") is not None]
+            sauna_tick(self, now)
+        if self.guide.enabled and self.profile == "smoker":
+            self.session.update(phase_index=0, phase_at=0, phase_notified=False)
         if batch and self.profile == "smoker":
             self.session["batch"] = batch
         self.record("session_started", config_revision=self.revision, settings=self.settings.model_dump())
@@ -570,22 +639,37 @@ class Engine:
     def intervene(self, identifier, reason, alarm_id=None, *, request_id=None) -> dict:
         """Zaznamená přiložení nebo dvířka bez ztišení kritických alarmů."""
         self.require_session(identifier, {"WARMUP", "MONITORING"})
+        if self.profile == "sauna" and reason == "door":
+            sauna_door(self, self.now())
+            return self.public_session(self.now())
         if self.profile == "sauna":
             raise Rejected("Přiložení je dostupné pouze v profilu Udírna.")
         alarm = self.alarms["REFUEL"]
         if alarm_id and (alarm["phase"] != "ACTIVE" or alarm.get("id") != alarm_id or alarm.get("session_id") != identifier):
             raise Rejected("Tato výzva už není aktivní.")
         now = self.now()
+        if reason == "enough":
+            # A judgement about fuel is not a thermal intervention or acknowledgement.
+            last = self.session.get("enough_elapsed_s", -10)
+            elapsed = self.session_elapsed(now)
+            if elapsed - last >= 5:
+                self.session["enough_elapsed_s"] = elapsed
+                self.record("fuel_checked", notice_id=alarm.get("id"), reason="enough", advice=recommend(self, now))
+            return self.public_session(now)
         previous = self.session.get("intervention_at")
         if previous is None or now - previous >= 5 or self.session.get("intervention_reason") != reason:
+            change_id = uuid4().hex
             self.cancel_response("another_intervention")
             before = recommend(self, now)
             temp = self.current("chamber", now)["value_c"]
             if (reason == "refuel" and temp is not None and self.session["state"] == "MONITORING"
                     and (self.analysis.slope_c_min or 0) <= -0.06 and (self.session.get("protection_until") or 0) <= now
                     and not self.recording_paused and not self.persistence_error):
+                details = model_context(self, temp, self.current("ambient", now)["value_c"])
+                shadow = personal(self.responses, details)
                 self.response = Response(now, temp, self.current("ambient", now)["value_c"],
                                          self.settings.target_c, temp, temp,
+                                         evidence={"event_id": change_id, "personal": shadow},
                                          predicted_delay_min=before["response_min"] if before.get("learned") else None)
             self.session.update(protection_until=now + self.settings.intervention_s, intervention_at=now,
                                 intervention_reason=reason)
@@ -600,7 +684,7 @@ class Engine:
                        "forecast_id": case["id"] if case else None,
                        "weather": weather_context(self.store, self.clock.epoch())
                        if self.time_quality() != "unverified" else None}
-            self.record("intervention", reason=reason, alarm_id=alarm_id, protection_s=self.settings.intervention_s,
+            self.record("intervention", source="contact" if request_id=="sensor" else "manual", event_id=change_id, notice_id=alarm.get("id"), reason=reason, alarm_id=alarm_id, protection_s=self.settings.intervention_s,
                         context=context)
             self.censor_fuel("intervention", now)
         if alarm.get("reason") == "forecast":
@@ -636,6 +720,8 @@ class Engine:
         session = dict(self.session)
         session.pop("segment_start", None)
         session["elapsed_s"] = self.session_elapsed(now)
+        if "phase_index" in session and self.active():
+            session["stage"] = progress(session, session["elapsed_s"], self.current("chamber", now)["value_c"])
         minutes = (session.get("batch") or {}).get("planned_minutes", 240)
         session["planned_duration_reached"] = minutes is not None and session["elapsed_s"] >= minutes * 60
         return session
@@ -647,6 +733,9 @@ class Engine:
         now = self.now()
         public = self.public_session(now)
         self.session["elapsed_s"] = public["elapsed_s"]
+        if (public.get("stage") or {}).get("ready") and not self.session.get("phase_notified"):
+            self.record("phase_ready", index=self.session["phase_index"])
+            self.session["phase_notified"] = True
         if public["planned_duration_reached"] and not self.session["planned_notice"]:
             self.session["planned_notice"] = True
             self.record("planned_duration_reached")
@@ -682,6 +771,8 @@ class Engine:
                     "sample_attempt_age_s": latest_age, "session": self.public_session(now), "delta_c": delta,
                     "trend": self.analysis.result() if chamber_ok else Trend(unavailable_reason="invalid_current_sample").result(),
                     "delta_trend": self.delta_analysis.result() if delta is not None else Trend(unavailable_reason="invalid_current_sample").result(),
+                    "sauna": sauna_status(self, now),
+                    "extras": (self.extras if self.extras and 0 <= self.clock.epoch()-self.extras["timestamp"] <= 20 else {}) if self.guide.extras else None,
                     "fuel_advice": recommend(self, now),
                     "fuel_study": copy.deepcopy(self.fuel_case),
                     "alarms": {kind: copy.deepcopy(alarm) | {"display_title": alarm_label(alarm)}
@@ -762,7 +853,7 @@ class Engine:
         """Připraví krátké doporučení s aktuální hodnotou a dostupným trendem."""
         value = text("Udírna {0} °C. ", f"{chamber:.1f}", code=language) if chamber is not None else ""
         if notice["kind"] == "REFUEL":
-            slope, forecast = self.analysis.slope_c_min, self.analysis.time_to_min_min
+            slope, forecast = self.analysis.slope_c_min, recommend(self, self.now()).get("limit_min")
             trend = text("Trend {0} °C/min. ", f"{slope:.1f}", code=language) if slope is not None else ""
             prediction = text("Minimum přibližně za {0} min. ", f"{forecast:.0f}", code=language) if forecast is not None else ""
             return value + trend + prediction + text("Zkontroluj palivo a přiložení.", code=language)

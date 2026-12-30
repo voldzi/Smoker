@@ -4,13 +4,23 @@
 
 [English](README.en.md) · [Instalace na Pi](docs/INSTALL_PI.cs.md) · [Nastavení a nápověda](docs/USE_PI.cs.md) · [Licence MIT](LICENSE)
 
-**Raspberry Pi 0.4.0** · [Vydání a stažení](https://github.com/voldzi/Smoker/releases/tag/v0.4.0) · [Aktualizace z 0.3.2](docs/INSTALL_PI.cs.md#aktualizace) · [Ukázky na VCode](https://vcode.zeleznalady.cz/aplikace/udirna/)
+**Raspberry Pi 0.9.0** · [Vydání a stažení](https://github.com/voldzi/Smoker/releases/tag/v0.9.0) · [Aktualizace z 0.4.0](docs/INSTALL_PI.cs.md#aktualizace) · [Ukázky na VCode](https://vcode.zeleznalady.cz/aplikace/udirna/)
 
-Před zahájením zkontroluj čerstvost obou teplot a napájení. Po přiložení se Pi učí, jak dlouho udírna obvykle reaguje. Odhad funguje místně. V historii uvidíš celý průběh. [Průvodce Wi-Fi a soukromý QR kód](docs/INSTALL_PI.cs.md#wi-fi).
+Kdy bude potřeba zkontrolovat palivo? Při poklesu teploty Pi odhadne čas do dolní meze, zohlední cestu k udírně a postupně se učí, jak dlouho po přiložení trvá změna teploty. Když nemá dost údajů, nechá odhad prázdný.
 
-![Český webový přehled ukázkové dávky s teplotou v komoře, druhou sondou a průběhem měření.](docs/images/monitor.cs.png)
+![Dvě živé teploty a tlačítka pro přiložení, otevření dvířek a kontrolu paliva na servisním webu.](docs/images/monitor.cs.png)
 
-*Web v Raspberry Pi 0.4.0 s ukázkovými daty.*
+*Web Udírny 0.9.0 se simulovanými teplotami. Přiložení a další zásahy zapisuje obsluha.*
+
+## Co přináší 0.9.0
+
+- **Před uzením** si ulož sestavu a až osm fází. Pi připomene čas nebo dosažení pásma. O přechodu do další fáze rozhoduješ ty.
+- **Během dávky** zaznamenej přiložení, otevření dvířek nebo kontrolu s dostatkem paliva. V deníku můžeš upřesnit čas a množství dřeva.
+- **Po uzení** v Historii otevři **Expert**. Porovnej průběh s minulou dávkou, zjisti, jak dlouho byla komora v pásmu, a označ výsledek, který chceš zopakovat.
+
+![Porovnání průběhu dvou dávek pět minut před přiložením a patnáct minut po něm.](docs/images/expert.cs.png)
+
+*Plná čára ukazuje vybranou dávku, přerušovaná minulou. Oranžová svislice označuje přiložení. [Jak číst rozbor a naplánovat další dávku](docs/USE_PI.cs.md#rozbor).*
 
 ## Co chceš udělat?
 
@@ -56,7 +66,9 @@ Přístroj slouží k dohledu. Oheň ani topení neovládá. Ukázkové teploty 
 | Doprovodné aplikace | `https://<IP-Pi>:8444` | Bonjour nebo ruční adresa a samostatné heslo aplikace |
 | Interní API | `http://127.0.0.1:8765` | Pouze na Pi, vlastní token |
 
-Web funguje samostatně. Připravované doprovodné aplikace **Udírna 1.4.0 pro iPhone (iOS 18+)** a **Udírna 1.4.0 pro Apple TV (tvOS 18+)** čtou stejná data z Pi. Tento repozitář obsahuje službu pro Pi, web, nástroje, ukázku MQTT a specifikace API.
+Web funguje samostatně. Připravované doprovodné aplikace **Udírna 1.9.0 pro iPhone a iPad (iOS a iPadOS 18+)** a **Udírna 1.9.0 pro Apple TV (tvOS 18+)** čtou stejná data z Pi. Tento repozitář obsahuje službu pro Pi, web, nástroje, ukázku MQTT a specifikace API. Aplikace pro Apple jsou samostatné. Jejich zdrojové kódy zde nejsou.
+
+Na Pi nepotřebuješ účet ani klíč k AI. Pokud si v aplikaci pro iPhone či iPad zapneš vlastního asistenta, před odesláním dotazu zkontroluj vybrané údaje a cílovou adresu. [Průvodce Wi-Fi a soukromý QR kód](docs/INSTALL_PI.cs.md#wi-fi)
 
 **Porty ponech v privátní síti.** Pro přístup zvenku použij vlastní VPN. Počasí je ve výchozím stavu vypnuté. Po jeho zapnutí dostává Open-Meteo souřadnice zvolené lokality. Volitelný MQTT most publikuje údaje na zvolený broker. [Záloha a správa dat](docs/USE_PI.cs.md)
 

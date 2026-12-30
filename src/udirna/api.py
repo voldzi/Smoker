@@ -13,6 +13,8 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
+from .procedure import Guide, Advance
+from .expert import Annotation, annotate, report
 from .engine import Engine, Rejected
 from .i18n import preferred_language, text
 from .models import ROLES, BatchDetails, Probe, Profile, Settings, StrictModel
@@ -100,7 +102,7 @@ class Acknowledgement(StrictModel):
 class Intervention(StrictModel):
     """Zásah z UI nebo akce spojená s konkrétní výzvou."""
 
-    reason: Literal["refuel", "door"]
+    reason: Literal["refuel", "door", "enough"]
     alarm_id: str | None = Field(default=None, pattern=ID_PATTERN)
 
 
@@ -165,6 +167,8 @@ class Status(StrictModel):
     delta_c: float | None
     trend: dict
     delta_trend: dict
+    extras: dict | None = None
+    sauna: dict | None = None
     fuel_study: dict | None = None
     fuel_advice: dict | None = None
     alarms: dict
@@ -634,6 +638,27 @@ def router_for(engine: Engine, token: str, shutdown, *, mobile=False, sync_clock
                 return {"config_revision": engine.revision, "interval_s": engine.settings.interval_s}
 
             return change(key, "measurement", body.model_dump(), update)
+
+        @router.get("/api/v1/guide")
+        def guide():
+            with engine.lock:
+                return engine.guide.model_dump()
+
+        @router.post("/api/v1/guide")
+        def update_guide(body: Guide, key: ActionKey):
+            return change(key, "guide", body.model_dump(), lambda: engine.plan(body))
+
+        @router.post("/api/v1/sessions/{identifier}/advance")
+        def phase(identifier: Identifier, body: Advance, key: ActionKey):
+            return change(key, "advance", [identifier, body.phase], lambda: engine.advance(identifier, body.phase))
+
+        @router.get("/api/v1/sessions/{identifier}/expert")
+        def expert(identifier: Identifier):
+            return report(engine.store.path, identifier)
+
+        @router.post("/api/v1/sessions/{identifier}/journal")
+        def journal_action(identifier: Identifier, body: Annotation, key: ActionKey):
+            return change(key, "journal", [identifier, body.model_dump()], lambda: annotate(engine, identifier, body))
 
         @router.get("/api/v1/sessions")
         def sessions():

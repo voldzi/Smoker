@@ -4,13 +4,23 @@
 
 [Česky](README.md) · [Install on a Pi](docs/INSTALL_PI.en.md) · [Settings and help](docs/USE_PI.en.md) · [MIT license](LICENSE)
 
-**Raspberry Pi 0.4.0** · [Release and download](https://github.com/voldzi/Smoker/releases/tag/v0.4.0) · [Upgrade from 0.3.2](docs/INSTALL_PI.en.md#upgrade) · [Screenshots on VCode](https://vcode.zeleznalady.cz/en/apps/udirna/)
+**Raspberry Pi 0.9.0** · [Release and download](https://github.com/voldzi/Smoker/releases/tag/v0.9.0) · [Upgrade from 0.4.0](docs/INSTALL_PI.en.md#upgrade) · [Screenshots on VCode](https://vcode.zeleznalady.cz/en/apps/udirna/)
 
-Check freshness and Pi power before measuring. After you log a wood addition the Pi learns how long the chamber takes to respond. Predictions run locally. History loads the whole batch. [Wi-Fi setup and private QR code](docs/INSTALL_PI.en.md#wi-fi).
+When should you check the fire? As the chamber cools, the Pi estimates the time to the lower limit, accounts for the walk to the smoker and learns how long the chamber takes to respond to wood additions. It leaves the estimate blank when there is too little evidence.
 
-![English web overview of a demo batch with chamber and second probe temperatures and the session chart.](docs/images/monitor.en.png)
+![Two live readings and controls for recording a refuel, an open door or a fuel check.](docs/images/monitor.en.png)
 
-*The Raspberry Pi 0.4.0 web interface with demo data.*
+*Smoker 0.9.0 web interface with simulated measurements. The operator logs each action.*
+
+## New in 0.9.0
+
+- **Before a session**, save your equipment settings and up to eight phases. The Pi prompts you based on elapsed time or the temperature range. You decide when to advance.
+- **During a session**, record adding fuel, opening the door or checking that there is enough fuel. Add the amount of wood and correct the event time in the journal.
+- **Afterwards**, open **Expert** in History. Compare two batches, see how much time the chamber spent in range and mark results you would like to repeat.
+
+![Two temperature traces aligned five minutes before and fifteen minutes after a fuel addition.](docs/images/expert.en.png)
+
+*The solid line shows the selected batch. The dashed line shows the reference. The orange line marks the refuel. [Read the analysis and plan your next batch](docs/USE_PI.en.md#analysis).*
 
 ## Where to start
 
@@ -56,7 +66,9 @@ This is a monitoring tool. It cannot control a fire or heater. The example tempe
 | Companion apps | `https://<Pi-IP>:8444` | Bonjour or manual address and separate app password |
 | Internal API | `http://127.0.0.1:8765` | Pi loopback only, separate token |
 
-The browser works on its own. The upcoming **Udírna 1.4.0 for iPhone (iOS 18+)** and **Udírna 1.4.0 for Apple TV (tvOS 18+)** read the same data from the Pi. This repository includes the Pi service, web interface, tools, an MQTT example and the API specifications.
+The browser works on its own. The upcoming **Udírna 1.9.0 for iPhone and iPad (iOS and iPadOS 18+)** and **Udírna 1.9.0 for Apple TV (tvOS 18+)** read the same data from the Pi. This repository includes the Pi service, web interface, tools, an MQTT example and the API specifications. The companion apps are separate and their source code is outside this repository.
+
+The Pi requires no account or AI key. If you enable an assistant in the iPhone or iPad app, review the data and destination before sending each question. [Wi-Fi setup and private QR code](docs/INSTALL_PI.en.md#wi-fi)
 
 **Keep the ports private.** Use your VPN for remote access. Weather is off by default. Enabling it sends the selected coordinates to Open-Meteo. The optional MQTT bridge publishes data to the broker you configure. [Backups and data management](docs/USE_PI.en.md)
 

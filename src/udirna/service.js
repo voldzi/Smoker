@@ -252,13 +252,14 @@ if (monitor) {
         return stamp?.time_quality && stamp.time_quality !== "unverified"
           ? tr("Přiložení zapsáno · ") + localTime.format(new Date(stamp.utc)) : tr("Přiložení zapsáno.");
       }
+      if (action === "enough") return tr("Kontrola zapsána. Výstrahy zůstávají aktivní.");
       if (action === "door") return tr("Otevření dvířek zapsáno.");
       window.location.assign("/monitor");
     });
     if (success) pending.delete(identity);
     working = false;
     updateButtons();
-    if (success && ["refuel", "door"].includes(action)) await refreshMonitor();
+    if (success && ["refuel", "door", "enough"].includes(action)) await refreshMonitor();
   }
 
   for (const button of buttons) {
@@ -287,6 +288,7 @@ if (monitor) {
       }
       if (!response.ok) throw Error(tr("Přehled není dostupný."));
       monitor.innerHTML = await response.text();
+      expireAdvice();
       changed = monitor.firstElementChild.dataset.sessionKey !== sessionKey;
       if (monitor.firstElementChild.dataset.write === "0") {
         document.querySelector("#session-controls").hidden = true;
@@ -316,6 +318,12 @@ if (monitor) {
     }
   }
 
+  const expireAdvice = () => {
+    const node = monitor.firstElementChild;
+    const valid = Number(node?.dataset.ttl ?? 0);
+    setTimeout(() => node?.querySelectorAll("[data-forecast]").forEach(el => { el.hidden = true; }), valid * 1000);
+  };
+  expireAdvice();
   refreshButton.form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (expired) window.location.assign("/");

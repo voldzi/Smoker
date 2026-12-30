@@ -325,6 +325,8 @@ async def measure(engine, source, stop, speed):
         started = now
         readings = await asyncio.to_thread(source.read, settings, started - engine.started)
         discovered = await asyncio.to_thread(source.discover) if isinstance(source, W1Source) else None
+        from .auxiliary import read_sensors
+        extra = await asyncio.to_thread(read_sensors) if engine.guide.extras and not engine.simulated else None
         health = None
         if not engine.simulated and started >= next_health:
             health = {"power_status": await asyncio.to_thread(power_flags),
@@ -337,7 +339,7 @@ async def measure(engine, source, stop, speed):
                 engine.probe_previews = {key: value for key, value in engine.probe_previews.items()
                                          if key in discovered or key in mapped}
             if all(getattr(settings, role) == getattr(engine.settings, role) for role in ROLES):
-                engine.ingest(readings, health)
+                engine.ingest(readings, health, extra)
         if discovered is not None and not stop.is_set():
             extra = sorted(discovered - mapped)
             # Změna intervalu během diagnostiky může další cyklus posunout až na tři sekundy.
