@@ -181,6 +181,10 @@ def marker_quality(simulated, boot_id, marker=MARKER):
         return "unverified"
     try:
         boot, quality = marker.read_text().split()
+    except FileNotFoundError:
+        # A native Pi on a LAN may have synced before a phone connected.
+        # Only trust the system's per-boot marker, never the wall clock alone.
+        return system_clock_quality() if marker == NATIVE_MARKER else "unverified"
     except (OSError, ValueError):
         return "unverified"
     return quality if boot == boot_id and quality in {"trusted", "user_synced"} else "unverified"
@@ -417,7 +421,7 @@ async def serve_locked(config, boot_id, simulated, simulation_source):
             origin = f"https://{lan.ip}:{lan.web_port}"
             lan_web = service_app(engine, origin, None, config.salt, config.verifier, set_clock,
                                   clients=access.networks, network_access=access, timezone_name=config.timezone,
-                                  weather=weather_enabled)
+                                  weather=weather_enabled, shutdown=shutdown)
             sockets.append(listener(str(lan.ip), lan.web_port, not simulated))
             servers.append(ManagedServer(uvicorn.Config(
                 lan_web, **server_options,

@@ -2,19 +2,20 @@
 
 [Česky](INSTALL_PI.cs.md) · [Overview](../README.en.md)
 
-**Release 0.3.2** · [Download source and checksum](https://github.com/voldzi/Smoker/releases/tag/v0.3.2)
+**Pi 0.4.0**
 
-For a new device, start with step 1. If your Pi already runs 0.3.1, go straight to the [upgrade instructions](#upgrade).
+For a new device, start with step 1. If your Pi already runs 0.3.2, go straight to the [upgrade instructions](#upgrade).
 
 This guide sets up a standalone device on a local network. Use 64-bit Raspberry Pi OS Lite with Python 3.11–3.14. A 32-bit installation needs packages compatible with its OS and Python version. Internet access is useful to download dependencies and set the clock during initial setup. Afterward the Pi measures and stores its history locally.
 
-**Download without Git.** Save `udirna-pi-0.3.2.tar.gz` and `udirna-pi-0.3.2.tar.gz.sha256` from the release in the same folder. In step 3 or during an upgrade, you can run these commands instead of cloning. Proceed only after the checksum passes and the archive extracts into a new directory.
+**Source files.** From the [Smoker 0.4.0 release](https://github.com/voldzi/Smoker/releases/tag/v0.4.0), download the [source archive](https://github.com/voldzi/Smoker/releases/download/v0.4.0/udirna-pi-0.4.0.tar.gz) and [SHA-256 checksum](https://github.com/voldzi/Smoker/releases/download/v0.4.0/udirna-pi-0.4.0.tar.gz.sha256). Save both files to your home directory on the Pi. If you have already verified and extracted the archive, use that directory.
 
 ```sh
-sha256sum -c udirna-pi-0.3.2.tar.gz.sha256 &&
-mkdir Smoker-0.3.2 &&
-tar -xzf udirna-pi-0.3.2.tar.gz -C Smoker-0.3.2 --strip-components=1 &&
-cd Smoker-0.3.2 && pwd
+cd "$HOME" &&
+sha256sum -c udirna-pi-0.4.0.tar.gz.sha256 &&
+mkdir Smoker-0.4.0 &&
+tar -xzf udirna-pi-0.4.0.tar.gz -C Smoker-0.4.0 --strip-components=1 &&
+cd Smoker-0.4.0 && pwd
 ```
 
 ## 1. Wire the probes
@@ -53,11 +54,10 @@ Check the system date and time before generating certificates. This installation
 
 ## 3. Create a fresh installation
 
-Clone the release into a new directory. The IP address, subnet and probe IDs below are placeholders.
+Enter the source directory. The IP, subnet and probe IDs below are examples.
 
 ```sh
-git clone --depth 1 --branch v0.3.2 https://github.com/voldzi/Smoker.git Smoker-0.3.2 &&
-cd Smoker-0.3.2 && pwd
+cd "$HOME/Smoker-0.4.0" && pwd
 ```
 
 Create a dedicated environment and a service account.
@@ -70,7 +70,7 @@ sudo /opt/udirna/venv/bin/python -m pip install -r requirements.lock
 sudo /opt/udirna/venv/bin/python -m pip install --no-deps .
 ```
 
-Check that the command prints `0.3.2` before creating the configuration.
+Check that the command prints `0.4.0` before creating the configuration.
 
 ```sh
 sudo /opt/udirna/venv/bin/python -I -c 'from udirna import VERSION; print(VERSION)'
@@ -124,7 +124,7 @@ If the web interface is unavailable after a restart, compare `ip -br -4 address`
 
 ## Upgrade
 
-These steps cover **0.3.1 → 0.3.2** for a Pi installed with this guide and the `udirna.service` unit. Check the version and service first. Adapt the paths and steps if your setup differs.
+These steps cover **0.3.2 → 0.4.0** for a Pi installed with this guide and the `udirna.service` unit. Check the version and service first. Adapt the paths and steps if your setup differs.
 
 ```sh
 sudo /opt/udirna/venv/bin/python -I -c 'from udirna import VERSION; print(VERSION)'
@@ -134,23 +134,21 @@ systemctl is-active udirna.service
 Finish any active session. Pick a completed batch with one fuel addition in History for the check below. Allow space for a copy of the environment, configuration and database. From your home directory, clone the source into a new folder. Skip `setup_lan init` when upgrading.
 
 ```sh
-cd "$HOME" &&
-git clone --depth 1 --branch v0.3.2 https://github.com/voldzi/Smoker.git Smoker-0.3.2 &&
-cd Smoker-0.3.2 && pwd
+cd "$HOME/Smoker-0.4.0" && pwd
 ```
 
-Run the entire block from `Smoker-0.3.2`. It builds the wheel and creates a private backup first. **Record the printed backup path** for rollback. The backup command checks the integrity of the SQLite copy. The service stops only for package replacement. Both releases use the same dependencies.
+Run the entire block from `Smoker-0.4.0`. It builds the wheel and creates a private backup first. **Record the printed backup path** for rollback. The backup command checks the integrity of the SQLite copy. The service stops only for package replacement. Both releases use the same dependencies.
 
 ```sh
 (
   set -eu
   python3 -m venv .build
   .build/bin/python -m pip wheel --no-deps --wheel-dir dist .
-  wheel="$PWD/dist/udirna_core-0.3.2-py3-none-any.whl"
+  wheel="$PWD/dist/udirna_core-0.4.0-py3-none-any.whl"
   test -f "$wheel"
   python=/opt/udirna/venv/bin/python
-  sudo "$python" -I -c 'from udirna import VERSION; assert VERSION == "0.3.1", VERSION'
-  backup=$(sudo mktemp -d /var/backups/udirna-0.3.1.XXXXXXXX)
+  sudo "$python" -I -c 'from udirna import VERSION; assert VERSION == "0.3.2", VERSION'
+  backup=$(sudo mktemp -d /var/backups/udirna-0.3.2.XXXXXXXX)
   echo "$backup"
   sudo cp -a /etc/udirna "$backup/config"
   sudo cp -a /opt/udirna/venv "$backup/venv"
@@ -158,13 +156,13 @@ Run the entire block from `Smoker-0.3.2`. It builds the wheel and creates a priv
   sudo systemctl stop udirna.service
   sudo "$python" -I -m pip install --no-index --no-deps "$wheel"
   sudo "$python" -I -m pip check
-  sudo "$python" -I -c 'from udirna import VERSION; assert VERSION == "0.3.2", VERSION'
+  sudo "$python" -I -c 'from udirna import VERSION; assert VERSION == "0.4.0", VERSION'
   sudo systemctl start udirna.service
   systemctl is-active udirna.service
 )
 ```
 
-The service should be `active` and the version command should print `0.3.2`. Verify both live readings, the original probe IDs and access from an already paired app if you use one. In **History**, open the chosen batch, select **Around refuelling** and expand the view to the entire loaded window if needed. Step through all windows. Check for the session start, one fuel addition and the end of the session. The fix reads existing records without migrating the database.
+Verify `active`, version 0.4.0, live readings, existing probe IDs and access from the paired app. In **History**, select **Around refuelling**, then **Whole batch**. Check the start, wood addition and finish. The optional [Wi-Fi helper](#wi-fi) is installed separately.
 
 ### Roll back to the previous version
 
@@ -173,15 +171,51 @@ If package installation or startup fails, check `sudo journalctl -u udirna.servi
 ```sh
 (
   set -eu
-  backup=/var/backups/udirna-0.3.1.XXXXXXXX
+  backup=/var/backups/udirna-0.3.2.XXXXXXXX
   sudo test -x "$backup/venv/bin/python"
-  sudo test ! -e /opt/udirna/venv-failed-0.3.2
+  sudo test ! -e /opt/udirna/venv-failed-0.4.0
   sudo systemctl stop udirna.service
-  sudo mv -T /opt/udirna/venv /opt/udirna/venv-failed-0.3.2
+  sudo mv -T /opt/udirna/venv /opt/udirna/venv-failed-0.4.0
   sudo cp -a "$backup/venv" /opt/udirna/venv
   sudo systemctl start udirna.service
   systemctl is-active udirna.service
 )
 ```
 
-Recheck version `0.3.1`, both fresh readings and History. The backup contains private keys and credentials. Keep it outside the public repository and protect the off-card copy too. [Data management](USE_PI.en.md)
+Recheck version `0.3.2`, both fresh readings and History. The backup contains private keys and credentials. Keep it outside the public repository and protect the off-card copy too. [Data management](USE_PI.en.md)
+
+## Wi-Fi
+
+**I have a prepared device.** In the iPhone app, open Settings and choose **Scan private code** or enter the app address and password. After pairing, open **Smoker Wi-Fi**. The app code grants the same access as the app password. Keep it out of photo libraries, GitHub and email. The web password is separate.
+
+**I am preparing the card.** Start with Raspberry Pi Imager. Configure Wi-Fi there or use Ethernet for the first connection and follow steps 1–4. Reserve the Pi's Wi-Fi address on the router. This source archive does not include an OS image.
+
+### Optional Wi-Fi management
+
+From the extracted directory, run the commands below. The helper manages WPA2 Personal on `wlan0` using NetworkManager or a private `/etc/wpa_supplicant/wpa_supplicant-wlan0.conf` file. It listens on a local socket. Installing this service leaves the current network unchanged.
+
+```sh
+sudo apt install iw wpasupplicant qrencode
+sudo install -D -o root -g root -m 0755 deploy/lan/wifi_agent.py /usr/local/lib/udirna/wifi_agent.py
+sudo install -o root -g root -m 0644 deploy/lan/udirna-wifi@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now udirna-wifi@udirna.service
+systemctl is-active udirna-wifi@udirna.service
+sudo /opt/udirna/venv/bin/python -m udirna.setup_lan credentials --qr
+```
+
+1. End any active measurement. From the home network, open **Smoker Wi-Fi** on iPhone or sign in to the HTTPS web interface. Monitoring works over a configured VPN. Changing Wi-Fi requires local access.
+2. Scan or enter the network name and password manually. Keep the same reserved Pi IP address, subnet and identity. Changing the IP requires separate certificate provisioning.
+3. Join the new network on the phone and return to the wizard. Confirm the connection within **120 seconds**. If the password fails or confirmation never arrives, the helper attempts to restore the previous profile. Keep the Pi powered throughout.
+4. Check that the sample ages update for both probes. If neither network works, use Ethernet or a local console to repair networking. Preserve the existing configuration and database, then try the original pairing on the restored address.
+
+### First connection without home Wi-Fi · experimental
+
+For the person preparing a fresh standalone card with NetworkManager, hotspot support and no recorded sessions. Test on a separate card first. Prepare a wired or console recovery route. Display the private app QR code as above. In a private terminal run
+
+```sh
+sudo apt install dnsmasq-base
+sudo /usr/bin/python3 -I -B /usr/local/lib/udirna/wifi_agent.py --arm-setup
+```
+
+Keep the separate setup Wi-Fi code, confirm with `YES` and shut the Pi down normally. Disconnect Ethernet and boot. On the next boot without an active route, a protected `Udirna-…` network can appear for one phone for up to 10 minutes. Join it, stay connected without internet and scan the app code in Udírna. Enter your home network and complete steps 2–4 above. After expiry or a reboot the temporary network stays off until explicitly armed again. Keep both codes private.

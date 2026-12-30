@@ -43,6 +43,7 @@ class LimitsChange(StrictModel):
     target_c: float
     maximum_c: float
     horizon_min: float = Field(ge=1, le=30)
+    walk_min: int | None = Field(default=None, ge=0, le=30)
     intervention_s: int = Field(ge=0, le=1800)
     chamber_name: str = Field(min_length=1, max_length=40)
     ambient_name: str = Field(min_length=1, max_length=40)
@@ -165,6 +166,7 @@ class Status(StrictModel):
     trend: dict
     delta_trend: dict
     fuel_study: dict | None = None
+    fuel_advice: dict | None = None
     alarms: dict
     health: dict
 
@@ -435,6 +437,8 @@ def set_limits(engine: Engine, body: LimitsChange):
     current = engine.settings.model_dump()
     for name in ("minimum_c", "target_c", "maximum_c", "horizon_min", "intervention_s"):
         current[name] = getattr(body, name)
+    if body.walk_min is not None:
+        current["walk_min"] = body.walk_min
     current["chamber"]["name"], current["ambient"]["name"] = body.chamber_name, body.ambient_name
     current["limits_confirmed"] = body.confirmed
     try:
@@ -459,6 +463,11 @@ def router_for(engine: Engine, token: str, shutdown, *, mobile=False, sync_clock
 
     if mobile:
         from .network_access import NetworkChange, NetworkSetting
+
+        @router.post("/api/v1/config/wifi")
+        def wifi(request: Request, body: dict):
+            from .wifi import command
+            return command(request, engine, network_access, body)
 
         @router.get("/api/v1/config/networks", response_model=NetworkSetting)
         def network_settings(request: Request):
@@ -545,13 +554,14 @@ def router_for(engine: Engine, token: str, shutdown, *, mobile=False, sync_clock
                       lambda: engine.acknowledge(identifier, body.session_id))
 
     @router.post("/api/v1/notifications/claim")
-    def claim(request: Request, key: ActionKey):
+    def claim(request: Request, key: ActionKey, quiet_voltage: bool = False):
         # Prázdné kontroly nejsou trvalé požadavky a nezaplňují databázi.
         with engine.lock:
             replay = engine.store.replay(key)
-            if not replay and not engine.can_claim():
+            if not replay and not engine.can_claim(quiet_voltage=quiet_voltage):
                 return {"notification": None}
-            return change(key, "claim", None, lambda: engine.claim(request_language(request)))
+            return change(key, "claim", {"quiet_voltage": True} if quiet_voltage else None,
+                          lambda: engine.claim(request_language(request), quiet_voltage=quiet_voltage))
 
     @router.post("/api/v1/notifications/{identifier}/dispatch-result")
     def dispatch_result(identifier: Identifier, body: Dispatch, key: ActionKey):

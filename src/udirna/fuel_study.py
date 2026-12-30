@@ -69,3 +69,27 @@ def study_summary(results):
     baseline, shadow = zip(*errors.values())
     return {"sessions": count, "baseline_mae": round(sum(baseline) / count, 1),
             "shadow_mae": round(sum(shadow) / count, 1)}
+
+def adaptive_summary(results, responses):
+    """Use only paired forecasts made before the outcome, averaged within each batch first."""
+    def measure(pairs):
+        batches = {}
+        for identifier, baseline, prediction, actual in pairs:
+            batches.setdefault(identifier, []).append((abs(baseline - actual), abs(prediction - actual)))
+        if not batches:
+            return {"sessions": 0}
+        def error(index):
+            return round(sum(sum(p[index] for p in batch) / len(batch) for batch in batches.values())
+                         / len(batches), 1)
+        return {"sessions": len(batches), "baseline_mae": error(0), "model_mae": error(1)}
+
+    limits = []
+    for event in results:
+        pair = event["case"].get("comparison")
+        if pair and event["actual_min"] > pair["offset_min"]:
+            limits.append((event["session_id"], pair["baseline_min"], pair["limit_min"],
+                           event["actual_min"] - pair["offset_min"]))
+    recoveries = [(event["session_id"], 5, event["predicted_delay_min"], event["delay_s"] / 60)
+                  for event in responses if event.get("predicted_delay_min") is not None
+                  and event.get("delay_s") is not None]
+    return {"limit": measure(limits), "response": measure(recoveries)}

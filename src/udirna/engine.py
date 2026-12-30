@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from . import VERSION
 from .fuel_study import MAX_FOLLOWUP_S, analogue_prediction, weather_context
+from .advice import Response, power_state, recommend
 from .analytics import Trend, fit
 from .models import ROLES, Profile, Reading, Settings
 from .i18n import text
@@ -55,6 +56,7 @@ class Engine:
         self.time_quality = time_quality or (lambda: "unverified")
         self.capture_notifications = capture_notifications
         self.poweroff_pending = False
+        self.wifi_until = 0.0
         self.persistence_error = False
         self.recording_paused = False
         self.disk_free = 0
@@ -65,6 +67,8 @@ class Engine:
         self.delta_analysis = self.analysis
         self.fuel_case = None
         self.fuel_next_after = 0.0
+        self.response = None
+        self.responses = store.fuel_responses()
         self.samples = {}
         self.last_success = {}
         self.last_value = {}
@@ -119,8 +123,11 @@ class Engine:
     def record(self, event: str, **data):
         """Přidá audit s identitou seance i aktuální kvalitou času."""
         now = self.now()
-        self.events.append({"event": event, "session_id": self.session["id"] if self.session else None,
-                            "session_elapsed_s": self.session_elapsed(now) if self.session else None,
+        # A finished session stays on the dashboard. Subsequent power changes
+        # and other device events belong to the device log only.
+        active = self.active()
+        self.events.append({"event": event, "session_id": self.session["id"] if active else None,
+                            "session_elapsed_s": self.session_elapsed(now) if active else None,
                             **self.stamp(now), **data})
 
     def _save(self, request=None):
@@ -153,7 +160,7 @@ class Engine:
                     raise Rejected("Klíč požadavku už patří jiné operaci.")
                 return replay[1]
             fields = ("settings", "profile", "revision", "seq", "session", "alarms", "test_notice",
-                      "warm_since", "points", "analysis", "delta_analysis", "fuel_case", "fuel_next_after", "samples",
+                      "warm_since", "points", "analysis", "delta_analysis", "fuel_case", "fuel_next_after", "samples", "response", "responses",
                       "last_success", "last_value", "events", "probe_roles_confirmed")
             old = {key: copy.deepcopy(getattr(self, key)) for key in fields}
             try:
@@ -178,7 +185,10 @@ class Engine:
             if pause and self.active():
                 self.session["history_incomplete"] = True
             if health is not None:
-                self.power_status = health.get("power_status")
+                flags = health.get("power_status")
+                if self.power_status != flags:
+                    self.record("power_changed", flags=flags, state=power_state(flags))
+                self.power_status = flags
                 self.cpu_temperature_c = health.get("cpu_temperature_c")
             if self.last_attempt is not None and now - self.last_attempt >= self.settings.stale_s:
                 self.warm_since = None
@@ -198,6 +208,7 @@ class Engine:
             self._append_points(now)
             self._evaluate(now)
             try:
+                self.observe_response(now)
                 self.study_fuel(now)
             except (OSError, sqlite3.Error):
                 self.censor_fuel("storage_error", now)
@@ -274,6 +285,26 @@ class Engine:
         self.analysis = fit(list(self.points["chamber"]), now, self.settings) if self.current("chamber", now)["value_c"] is not None else unavailable
         self.delta_analysis = fit(list(self.points["delta"]), now, self.settings) if self.delta(now) is not None else unavailable
 
+    def cancel_response(self, reason):
+        if self.response is not None:
+            self.record("fuel_response_censored", reason=reason)
+            self.response = None
+
+    def observe_response(self, now):
+        if self.response is None:
+            return
+        current = self.current("chamber", now)["value_c"]
+        if (current is None or self.recording_paused or self.persistence_error
+                or any(e["event"] == "measurement_cycle_gap" for e in self.events)):
+            self.cancel_response("measurement_gap")
+            return
+        result = self.response.observe(now, current, self.settings.maximum_c)
+        if result is not None:
+            self.record("fuel_response", **result)
+            if not self.session.get("history_incomplete") and not self.session.get("unknown_gap"):
+                self.responses = [result, *self.responses[:199]]
+            self.response = None
+
     def censor_fuel(self, reason, now):
         if self.fuel_case is not None:
             self.record("fuel_forecast_censored", forecast_id=self.fuel_case["id"], reason=reason)
@@ -299,6 +330,16 @@ class Engine:
                 self.record("fuel_forecast_result", case=case, actual_min=round((now - case["start_s"]) / 60, 2))
                 self.fuel_case = None
                 self.fuel_next_after = now + 300
+            elif "comparison" not in case:
+                # The short window can still be unstable when the first trend appears.
+                baseline = self.analysis.time_to_min_min
+                if baseline is not None and 2 <= baseline <= 30:
+                    advice = recommend(self, now)
+                    if "limit_min" in advice:
+                        pair = dict(offset_min=round((now - case["start_s"]) / 60, 2),
+                                    baseline_min=round(baseline, 2), limit_min=advice["limit_min"])
+                        self.fuel_case = case | {"comparison": pair}
+                        self.record("fuel_forecast_pair", forecast_id=case["id"], **pair)
             return
         baseline = self.analysis.time_to_min_min
         if (now < self.fuel_next_after or (self.session.get("protection_until") or 0) > now
@@ -313,7 +354,10 @@ class Engine:
                 "chamber_volume_l": batch.get("chamber_volume_l"),
                 "chamber_c": current, "ambient_c": self.current("ambient", now)["value_c"], "weather": weather}
         shadow, matches = analogue_prediction(case, self.store.fuel_results(self.session["id"])) if weather else (None, 0)
-        case.update(shadow_min=shadow, comparable_sessions=matches)
+        case.update(shadow_min=shadow, comparable_sessions=matches, advice=recommend(self, now))
+        if "limit_min" in case["advice"]:
+            case["comparison"] = dict(offset_min=0, baseline_min=case["baseline_min"],
+                                      limit_min=case["advice"]["limit_min"])
         self.fuel_case = case
         self.record("fuel_forecast", **case)
 
@@ -331,7 +375,8 @@ class Engine:
         health_alarm = self.alarms["DEVICE_HEALTH"]
         if (disk_issue or under_voltage) and health_alarm["phase"] == "ACTIVE" and health_alarm["reason"] != health_reason:
             health_alarm["reason"] = health_reason
-            health_alarm["acknowledged"] = False
+            # A lease for a previous reason must never delay an unrelated storage warning.
+            health_alarm.update(acknowledged=False, dispatch=None, next_dispatch=None, dispatch_state=None)
             self.record("alarm_reason_changed", alarm_id=health_alarm["id"], kind="DEVICE_HEALTH", reason=health_reason)
         for role in ROLES:
             success = self.last_success.get(role)
@@ -416,6 +461,7 @@ class Engine:
         sampling_fields = {"interval_s", "stale_s"}
         cadence_changed = any(getattr(old, field) != getattr(replacement, field) for field in sampling_fields)
         cadence_only = cadence_changed and old.model_dump(exclude=sampling_fields) == replacement.model_dump(exclude=sampling_fields)
+        self.cancel_response("configuration_changed")
         self.settings = replacement
         self.revision += 1
         if mapping_changed:
@@ -467,6 +513,8 @@ class Engine:
         """Vytvoří novou seanci až po potvrzení mezí a platném hlavním měření."""
         if self.poweroff_pending:
             raise Rejected("Probíhá řízené vypnutí.")
+        if self.wifi_until > self.now():
+            raise Rejected("Nejprve dokonči změnu Wi-Fi.")
         if self.active():
             return self.public_session(self.now())
         if self.recording_paused or self.persistence_error:
@@ -496,11 +544,16 @@ class Engine:
         self.require_session(identifier, ACTIVE_SESSION | {"FINISHED"})
         if self.session["state"] != "FINISHED":
             now = self.now()
-            self.session.update(state="FINISHED", elapsed_s=self.public_session(now)["elapsed_s"],
+            # Freeze elapsed time, then close the audit trail before detaching the session.
+            self.session.update(elapsed_s=self.public_session(now)["elapsed_s"],
                                 finished=self.stamp(now), segment_start=None, protection_until=None)
+            self.cancel_response("session_finished")
+            if self.session.get("history_incomplete") or self.session.get("unknown_gap"):
+                self.responses = self.store.fuel_responses()
             self.censor_fuel("session_finished", now)
             self._resolve("REFUEL", "session_finished")
             self.record("session_finished", summary=self.session.get("summary", {}))
+            self.session["state"] = "FINISHED"
         return self.public_session(self.now())
 
     def resume(self, identifier) -> dict:
@@ -525,6 +578,15 @@ class Engine:
         now = self.now()
         previous = self.session.get("intervention_at")
         if previous is None or now - previous >= 5 or self.session.get("intervention_reason") != reason:
+            self.cancel_response("another_intervention")
+            before = recommend(self, now)
+            temp = self.current("chamber", now)["value_c"]
+            if (reason == "refuel" and temp is not None and self.session["state"] == "MONITORING"
+                    and (self.analysis.slope_c_min or 0) <= -0.06 and (self.session.get("protection_until") or 0) <= now
+                    and not self.recording_paused and not self.persistence_error):
+                self.response = Response(now, temp, self.current("ambient", now)["value_c"],
+                                         self.settings.target_c, temp, temp,
+                                         predicted_delay_min=before["response_min"] if before.get("learned") else None)
             self.session.update(protection_until=now + self.settings.intervention_s, intervention_at=now,
                                 intervention_reason=reason)
             if reason == "refuel":
@@ -532,7 +594,7 @@ class Engine:
                     "session_elapsed_s": self.session_elapsed(now), "request_id": request_id,
                 }
             case = self.fuel_case
-            context = {"chamber_c": self.current("chamber", now)["value_c"],
+            context = {"advice": before, "chamber_c": self.current("chamber", now)["value_c"],
                        "ambient_c": self.current("ambient", now)["value_c"],
                        "baseline_min": self.analysis.time_to_min_min,
                        "forecast_id": case["id"] if case else None,
@@ -620,16 +682,18 @@ class Engine:
                     "sample_attempt_age_s": latest_age, "session": self.public_session(now), "delta_c": delta,
                     "trend": self.analysis.result() if chamber_ok else Trend(unavailable_reason="invalid_current_sample").result(),
                     "delta_trend": self.delta_analysis.result() if delta is not None else Trend(unavailable_reason="invalid_current_sample").result(),
+                    "fuel_advice": recommend(self, now),
                     "fuel_study": copy.deepcopy(self.fuel_case),
                     "alarms": {kind: copy.deepcopy(alarm) | {"display_title": alarm_label(alarm)}
                                for kind, alarm in self.alarms.items()},
                     "health": {"ready": not reasons, "reasons": reasons, "uptime_s": max(0, now - self.started),
                                "ambient_ready": readings["ambient"]["quality"] == "valid",
                                "time_ready": self.time_quality() != "unverified",
-                               "session_start_ready": chamber_ok and not (self.persistence_error or self.recording_paused)
+                               "session_start_ready": self.wifi_until <= now and chamber_ok and not (self.persistence_error or self.recording_paused)
                                and (self.profile == "sauna" or self.settings.limits_confirmed),
                                "phone_receipt_verified": bool(not self.simulated and self.test_notice and self.test_notice.get("acknowledged")),
                                "free_bytes": self.disk_free, "recording": not (self.persistence_error or self.recording_paused),
+                               "power_state": power_state(self.power_status),
                                "pi_throttled_flags": self.power_status, "cpu_temperature_c": self.cpu_temperature_c,
                                "powerbank": "Stav powerbanky není dostupný",
                                "test_notice": copy.deepcopy(self.test_notice)}}
@@ -642,7 +706,7 @@ class Engine:
         self.record("notification_test_requested", id=self.test_notice["id"])
         return {"id": self.test_notice["id"]}
 
-    def eligible_notices(self):
+    def eligible_notices(self, *, quiet_voltage=False):
         """Vybere jen aktuální epizody připravené k předání."""
         now = self.now()
         notices = [self.alarms[name] for name in ("OVERHEAT", "CHAMBER_SENSOR_FAULT", "DEVICE_HEALTH",
@@ -652,6 +716,10 @@ class Engine:
         active_id = self.session["id"] if self.active() else None
         for notice in notices:
             if notice["phase"] != "ACTIVE" or notice["acknowledged"]:
+                continue
+            # A quiet client does not lease the alert. Other clients can still receive it.
+            if (quiet_voltage and notice["kind"] == "DEVICE_HEALTH" and notice.get("reason") == "undervoltage"
+                    and notice.get("severity") != "critical"):
                 continue
             test = notice["kind"] == "TEST"
             if self.simulated and not (test or self.capture_notifications):
@@ -668,14 +736,14 @@ class Engine:
                 continue
             yield notice, active_id
 
-    def can_claim(self) -> bool:
+    def can_claim(self, *, quiet_voltage=False) -> bool:
         """Ověří pracovní frontu bez změny nebo zápisu."""
-        return next(self.eligible_notices(), None) is not None
+        return next(self.eligible_notices(quiet_voltage=quiet_voltage), None) is not None
 
-    def claim(self, language: str = "cs") -> dict:
+    def claim(self, language: str = "cs", *, quiet_voltage=False) -> dict:
         """Vydá jeden pronajatý pokus pouze pro aktuální epizodu a platný cíl."""
         now = self.now()
-        for notice, active_id in self.eligible_notices():
+        for notice, active_id in self.eligible_notices(quiet_voltage=quiet_voltage):
             test = notice["kind"] == "TEST"
             attempt = uuid4().hex
             notice.update(dispatch=attempt, next_dispatch=now + 45, dispatch_state="claimed")

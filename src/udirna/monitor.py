@@ -1,4 +1,4 @@
-"""Přehled obou sond, ovládání seance a historie na místní síti."""
+"""Přehled obou sond, ovládání měření a historie na místní síti."""
 
 from datetime import datetime
 from html import escape
@@ -62,7 +62,7 @@ def session_key(session: dict) -> str:
 
 
 def nav(page: str) -> str:
-    links = (("monitor", text('Přehled')), ("history", text('Historie')), ("service", text('Servis')))
+    links = (("monitor", text('Přehled')), ("history", text('Historie')), ("service", text('Nastavení')))
     return text('<nav class="site-nav" aria-label="Udírna">') + "".join(
         f'<a href="/{path}"{" aria-current=page" if page == path else ""}>{text(name)}</a>' for path, name in links
     ) + "</nav>"
@@ -78,7 +78,7 @@ def language_links() -> str:
 
 def local_stamp(stamp: dict) -> str:
     if stamp["time_quality"] == "unverified":
-        return text('Čas neověřen')
+        return text('Hodiny nejsou nastavené')
     date = datetime.fromisoformat(stamp["utc"].replace("Z", "+00:00")).astimezone(time_zone.get())
     return date.strftime("%d. %m. %Y %H:%M %Z" if language.get() == "cs" else "%d %b %Y %H:%M %Z")
 
@@ -87,12 +87,23 @@ def session_product(session: dict) -> str:
     return escape((session.get("batch") or {}).get("product") or text(PROFILE_NAMES[session.get("profile", "smoker")]))
 
 
-def monitor_snapshot(status: dict) -> str:
+def monitor_snapshot(status: dict, *, write=True) -> str:
     """Sestaví dvojici sond, pracovní meze a aktivní alarmy z jednoho snímku."""
     settings = status["settings"]
     session = status["session"]
     health = status["health"]
     warning = ""
+    power = text({"normal": "Napájení bez potíží", "low": "Slabé napájení právě teď. Zkontroluj zdroj a kabel.",
+                  "previous": "Teď bez podpětí. Od startu Pi už k němu došlo.", "limited": "Pi hlásí omezení výkonu."}.get(
+                      health.get("power_state"), "Stav napájení není známý."))
+    if not write:
+        warning += '<p class="monitor-warning">' + text("Pouze čtení. Pro ovládání se přihlas znovu.") + '</p>'
+    if not health["ambient_ready"]:
+        warning += '<p class="monitor-warning">' + text("Druhá sonda nemá platný údaj.") + '</p>'
+    if health.get("power_state") == "low":
+        warning += ('<p class="monitor-warning voltage-detail"><strong>' + text("Nízké napětí Raspberry Pi")
+                    + '</strong> ' + text("Zkontroluj napájení a kabel.") + '</p>')
+        warning += '<p class="voltage-short">' + text("Nízké napětí Pi") + '</p>'
     if status["simulated"]:
         warning += text('<p class="monitor-warning">Simulovaná měření</p>')
     if not health["recording"]:
@@ -100,7 +111,9 @@ def monitor_snapshot(status: dict) -> str:
     if not health["time_ready"]:
         warning += text('<p class="monitor-warning">Čas zařízení není ověřen.</p>')
     alarms = [escape(text(alarm.get("display_title", alarm["title"]))) + (text(' · potvrzeno, stav trvá') if alarm["acknowledged"] else "")
-              for alarm in status["alarms"].values() if alarm["phase"] == "ACTIVE"]
+              for alarm in status["alarms"].values() if alarm["phase"] == "ACTIVE"
+              and not (health.get("power_state") == "low" and alarm["kind"] == "DEVICE_HEALTH"
+                       and alarm.get("reason") == "undervoltage" and alarm.get("severity") != "critical")]
     alarm_list = "".join(f"<li>{alarm}</li>" for alarm in alarms)
     alarm_section = text('<section class="monitor-warning"><h2>Aktivní výstrahy</h2><ul>{0}</ul></section>', alarm_list) if alarms else ""
     if not status.get("probe_roles_confirmed") and not status["simulated"]:
@@ -140,6 +153,15 @@ def monitor_snapshot(status: dict) -> str:
             estimate_label = text('Odhad pozastaven kvůli výstraze.')
         elif (session.get("protection_until") or 0) > status["monotonic_s"]:
             estimate_label = text('Po zásahu čeká na ustálení teploty.')
+        advice = status.get("fuel_advice") or {}
+        if advice.get("state") in {"estimate", "check"}:
+            when = text("Zkontroluj palivo teď.") if advice["state"] == "check" else text(
+                "Kontrola paliva za {0}–{1} min", advice["early_min"], advice["late_min"])
+            basis = text("Podle reakcí po přiložení ({0})", advice["examples"]) if advice["learned"] else text("Výchozí rezerva, zatím málo měření")
+            detail = text("Cesta {0} min · reakce {1} min", advice["walk_min"], decimal(advice["response_min"]))
+            smoker_facts += f"<div><dt>{when}</dt><dd>{basis} · {detail}</dd></div>"
+        elif advice.get("state") == "uncertain" and not forecast["unavailable_reason"]:
+            estimate_label = text("Teplota se mění. Počkej na ustálení.")
         smoker_facts += (text(
             '<div><dt>Orientačně k dolní mezi</dt><dd>{0}</dd></div><div><dt>Trend '
             'uvnitř</dt><dd>{1}</dd></div>',
@@ -148,7 +170,12 @@ def monitor_snapshot(status: dict) -> str:
         ))
     last_refuel = ""
     if session.get("last_refuel"):
-        last_refuel = text('<div><dt>Poslední přiložení</dt><dd>{0}</dd></div>', local_stamp(session["last_refuel"]))
+        last = session["last_refuel"]
+        stamp = local_stamp(last)
+        if last.get("session_elapsed_s") is not None and not session.get("unknown_gap") and session["state"] in {"WARMUP", "MONITORING"}:
+            m, s = divmod(max(0, int(session["elapsed_s"] - last["session_elapsed_s"])), 60)
+            stamp = text("Před {0} min {1} s", m, s)
+        last_refuel = text('<div><dt>Poslední přiložení</dt><dd>{0}</dd></div>', stamp)
     if session["id"] is not None:
         hours, remainder = divmod(elapsed, 3600)
         minutes, seconds = divmod(remainder, 60)
@@ -157,9 +184,9 @@ def monitor_snapshot(status: dict) -> str:
     def fact(label, value):
         return f"<div><dt>{text(label)}</dt><dd>{value}</dd></div>"
 
-    facts = (fact("Seance", active_state) + last_refuel + smoker_facts
+    facts = (fact("Dávka" if profile == "smoker" else "Měření", active_state) + fact("Napájení Pi", power) + last_refuel + smoker_facts
              + fact("Teplota procesoru Pi", cpu_label) + fact("Interval snímání", f'{settings["interval_s"]} s'))
-    return (f'<div data-session-key="{profile}:{session_key(session)}" data-ready="{int(status["health"]["session_start_ready"])}">{warning}{alarm_section}'
+    return (f'<div data-write="{int(write)}" data-session-key="{profile}:{session_key(session)}" data-ready="{int(status["health"]["session_start_ready"])}">{warning}{alarm_section}'
             f'<div class="readings">{cards}</div>'
             f'<dl class="monitor-facts">{facts}</dl></div>')
 
@@ -171,13 +198,15 @@ def session_controls(status: dict) -> str:
     state = session["state"]
     active = state in {"WARMUP", "MONITORING", "RECOVERY"}
     can_start = status["health"]["session_start_ready"]
-    heading = (text('Aktivní dávka') if active else text('Poslední dokončená seance')) if identifier else text('Dávka')
+    heading = (text('Aktivní dávka') if active else text('Poslední dokončená dávka')) if identifier else text('Dávka')
     title = session_product(session)
     if profile == "sauna":
-        heading = text("Měření v sauně") if active or not identifier else text("Poslední dokončená seance")
+        heading = text("Měření v sauně") if active or not identifier else text("Poslední dokončené měření")
     form = f'<section id="session-controls" aria-labelledby="session-title"><h2 id="session-title">{heading}</h2>'
     if identifier and profile != "sauna":
         form += f'<p><strong>{title}</strong></p>'
+    if state == "FINISHED":
+        form += f'<a class="action" href="/history">{text("Uloženo · otevřít výsledek")}</a>'
     if not active and profile == "smoker":
         form += (text(
             '<h3>Nová dávka</h3><label for="batch-product">Co budeš udit?</label><input id="batch-product" '
@@ -187,9 +216,9 @@ def session_controls(status: dict) -> str:
             'type="number" step="1" min="1" max="10080" id="batch-minutes"><label '
             'for="batch-note">Poznámka</label><input id="batch-note" maxlength="240"></details>'
         ))
-    actions = [("finish", text('Ukončit seanci'))] if active else [("start", text('Zahájit seanci'))]
+    actions = [("finish", text('Ukončit měření'))] if active else [("start", text('Začít měřit'))]
     if state == "RECOVERY":
-        actions.insert(0, ("resume", text('Pokračovat v seanci')))
+        actions.insert(0, ("resume", text('Pokračovat v měření')))
     elif active and profile == "smoker":
         actions[:0] = [("refuel", text('Přiložil jsem')), ("door", text('Otevřel jsem dvířka'))]
     form += '<div class="history-controls">'
@@ -204,21 +233,27 @@ def session_controls(status: dict) -> str:
         form += f'<p id="start-reason"{" hidden" if can_start else ""}>{reason}</p>'
     return (form + text(
         '</div><p id="session-result" role="status" tabindex="-1"></p><dialog '
-        'id="finish-dialog"><p>Ukončit seanci {0}? Historie zůstane uložená.</p><form method="dialog" '
+        'id="finish-dialog"><p>Ukončit měření {0}? Historie zůstane uložená.</p><form method="dialog" '
         'class="history-controls"><button value="cancel" autofocus>Zrušit</button><button '
         'value="finish">Ukončit a uložit</button></form></dialog></section>',
         title
     ))
 
 
-def monitor_page(status: dict) -> str:
+def monitor_page(status: dict, *, write=True, observing=False) -> str:
     """Vytvoří přehled a ovládání oddělené od automaticky obnovovaného měření."""
     profile = text(PROFILE_NAMES[status.get("profile", "smoker")])
+    controls = session_controls(status) if write else '<section id="session-controls"><dialog id="finish-dialog"></dialog></section>'
+    if status["session"]["state"] in {"WARMUP", "MONITORING"}:
+        label = text("Ukončit dlouhé sledování") if observing else text("Sledovat do konce dávky bez dalšího přihlášení")
+        controls += f'<button type="button" id="observe" data-enabled="{int(observing)}">{label}</button><p>' + text("Po 30 min pouze čtení, nejdéle 18 hodin. Použij jen na vlastním zařízení.") + '</p>'
     return (page_header("monitor", text("Přehled teplot"), "service.js", profile)
             + '<p id="monitor-connection" role="status"></p><div id="monitor-snapshot">'
-            + monitor_snapshot(status)
+            + monitor_snapshot(status, write=write)
             + f'</div><a id="reload-controls" href="/monitor" hidden>{text("Načíst aktuální ovládání")}</a>'
-            + session_controls(status)
+            + controls
+            + '<label id="voltage-setting" hidden><input id="quiet-voltage" type="checkbox"> '
+            + text("Zobrazovat jen stručné upozornění na podpětí v tomto prohlížeči") + '</label>'
             + '<form method="get" action="/monitor" class="refresh">'
             + f'<button id="monitor-refresh">{text("Obnovit teploty")}</button></form></main></html>')
 
@@ -248,17 +283,15 @@ def history_panel(sessions: list[dict], selected: str | None) -> str:
         choices.append(f'<option value="{identifier}"{mark}>{session_product(session)} · {label} · {text(STATE_LABELS[session["state"]])}</option>')
     if not choices:
         return (text(
-            '<section><h2>Historie seancí</h2><p>Zatím nejsou uložené žádné seance.</p><p><a '
-            'href="/history">Načíst seznam seancí znovu</a></p></section>'
+            '<section><h2>Historie měření</h2><p>Zatím nejsou uložená žádná měření.</p><p><a '
+            'href="/history">Načíst seznam měření znovu</a></p></section>'
         ))
     return f"""
 <section id="session-history">
-  <label for="history-session">{text("Seance")}</label>
+  <label for="history-session">{text("Měření")}</label>
   <select id="history-session" aria-describedby="history-selection">{"".join(choices)}</select>
   <p id="history-selection"></p>
   <div class="history-controls">
-    <button id="history-previous" disabled>{text("Předchozí okno")}</button>
-    <button id="history-next" disabled>{text("Další okno")}</button>
     <button id="history-reload">{text("Obnovit historii")}</button>
   </div>
   <p id="history-state" role="status"></p>
@@ -266,11 +299,11 @@ def history_panel(sessions: list[dict], selected: str | None) -> str:
     <p class="history-legend"><span class="legend-chamber">{text("V udírně · plná")}</span>
       <span class="legend-ambient">{text("Venku · čárkovaná")}</span></p>
     <svg id="history-chart" viewBox="0 0 620 260" role="img" aria-label="{text("Vývoj teplot obou sond")}"></svg>
-    <p class="hint">{text("Čas od zahájení (min:s). Mezery mezi úseky značí chybějící údaje. Svislá značka ukazuje událost.")}</p>
+    <p class="hint">{text("Čas od zahájení. Mezery mezi úseky značí chybějící údaje. Svislá značka ukazuje událost.")}</p>
     <div id="history-stats"></div>
     <div class="history-controls">
-      <button id="history-whole">{text("Celé načtené okno")}</button>
-      <button id="history-recent">{text("Posledních 30 min okna")}</button>
+      <button id="history-whole">{text("Celá dávka")}</button>
+      <button id="history-recent">{text("Posledních 30 minut")}</button>
       <button id="history-refuel">{text("Okolo přiložení")}</button>
     </div>
     <details><summary>{text("Vlastní rozsah grafu")}</summary>
@@ -283,7 +316,6 @@ def history_panel(sessions: list[dict], selected: str | None) -> str:
     </details>
     <h2>{text("Zásahy a alarmy v okně")}</h2>
     <ul id="history-events"></ul>
-    <button id="history-more-events" hidden>{text("Další události v okně")}</button>
   </div>
   <div class="history-controls exports">
     <a id="history-export" hidden>{text("Stáhnout CSV")}</a>

@@ -15,7 +15,7 @@ PUBLIC_FILES = (
     "docs/INSTALL_PI.cs.md", "docs/INSTALL_PI.en.md", "docs/USE_PI.cs.md", "docs/USE_PI.en.md",
     "deploy/lan/export_source.py", "deploy/lan/udirna.service", "deploy/ios-pi/mqtt_bridge.py",
     "deploy/ios-pi/mqtt-requirements.lock", "deploy/ios-pi/mqtt.example.json",
-    "simulator/run.py", "tests/conftest.py", "tests/test_api.py", "tests/test_domain.py", "tests/test_fuel_study.py",
+    "simulator/run.py", "deploy/lan/wifi_agent.py", "deploy/lan/udirna-wifi@.service", "tests/test_advice.py", "tests/test_wifi.py", "tests/conftest.py", "tests/test_api.py", "tests/test_domain.py", "tests/test_fuel_study.py",
     "tests/test_mobile.py", "tests/test_public_lan.py", "tests/history.test.mjs", "tests/test_weather.py",
 )
 
@@ -23,10 +23,10 @@ PUBLIC_FILES = (
 # Keep this explicit. A local configuration or an experimental Python module must
 # never be included simply because it has the same suffix as a public file.
 PUBLIC_MODULES = tuple("src/udirna/" + name for name in (
-    "__init__.py", "analytics.py", "api.py", "engine.py", "fuel_study.py", "history.js",
+    "__init__.py", "advice.py", "analytics.py", "api.py", "engine.py", "fuel_study.py", "history.js",
     "i18n.py", "messages.en.json", "models.py", "monitor.py", "network_access.py",
     "presentation.py", "run.py", "sensors.py", "service.css", "service.js", "setup_lan.py",
-    "store.py", "weather.py", "web.py",
+    "store.py", "weather.py", "web.py", "wifi.py",
 ))
 
 

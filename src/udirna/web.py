@@ -22,7 +22,7 @@ from .api import (ClockChange, Identifier, LimitsChange, ProbeAssignment, Profil
                   probe_inventory, session_events, session_index, session_samples, set_limits, set_probe_roles,
                   storage_error, synchronize_clock)
 from .engine import Engine, Rejected
-from .fuel_study import study_summary
+from .fuel_study import adaptive_summary, study_summary
 from .i18n import LANGUAGES, language, local_zone, localized, preferred_language, script, text
 from .models import PROFILE_NAMES, BatchDetails, StrictModel
 from .monitor import decimal, event_windows, history_page, language_links, monitor_page, monitor_snapshot, nav
@@ -68,6 +68,7 @@ class WebAuth:
         self.lock = threading.RLock()
         self.attempts = deque()
         self.sessions = {}
+        self.observers = {}
 
     def login(self, password: str) -> str:
         """Kombinuje globální limit s konstantním porovnáním verifieru."""
@@ -86,6 +87,21 @@ class WebAuth:
             token = secrets.token_urlsafe(32)
             self.sessions[token] = now + 1800
             return token
+
+    def observe(self, request, enable=False):
+        # Monitoring grants never extend the write session and die with the batch.
+        token = request.cookies.get(self.cookie)
+        with self.engine.lock, self.lock:
+            now = self.engine.now()
+            session = self.engine.session or {}
+            active = session.get("state") in {"WARMUP", "MONITORING"}
+            self.observers = {k: v for k, v in self.observers.items()
+                              if active and v[0] == session.get("id") and v[1] > now}
+            if enable and active and self.sessions.get(token, 0) > now:
+                if len(self.observers) >= 32:
+                    self.observers.pop(next(iter(self.observers)))
+                self.observers[token] = (session["id"], now + 18 * 3600)
+            return token in self.observers
 
     def accepted(self, request: Request) -> bool:
         """Použije pouze serverovou monotónní platnost."""
@@ -145,7 +161,7 @@ def network_panel(setting: NetworkSetting) -> str:
     lan = html.escape(setting.lan)
     vpn = html.escape(setting.vpn or "", quote=True)
     summary = (text(
-        '<h2>Povolené sítě</h2><p>Domácí síť <strong>{0}</strong></p><details><summary>Jak nastavit '
+        '<h2>Přístup z domova a přes VPN</h2><p>Domácí síť <strong>{0}</strong></p><details><summary>Jak nastavit '
         'přístup přes VPN?</summary><p>Zadej síť přidělovanou klientům VPN. Například 192.168.51.0/24. '
         'Nastavení platí pro mobilní API i tento web. Změnu ulož z domácí sítě.</p></details>',
         lan
@@ -186,8 +202,10 @@ def probe_panel(inventory: dict, profile: str) -> str:
             f'{" disabled" if disabled else ""}>{name}</option>' for key, name, disabled in options)
         assignments += f'<label for="probe-{role}">{label}</label><select required id="probe-{role}">{choices}</select>'
     if not inventory["editable"]:
-        return header + assignments + text('<p>Role lze změnit po ukončení seance.</p>')
-    return (header + text(
+        return header + assignments + text('<p>Role lze změnit po ukončení měření.</p>')
+    guide = (f'<button type="button" id="identify">{text("Rozpoznat první sondu")}</button>'
+             '<p id="probe-progress" role="status"></p>')
+    return (header + guide + text(
         '<p>Zahřej jednu sondu v ruce a vyber ji podle živého odečtu.</p><form id="probe-form" '
         'data-revision="{0}">{1}<div class="history-controls"><button type="submit">Uložit obě '
         'role</button><a href="/service#probe-settings">Obnovit odečty</a></div></form>',
@@ -200,10 +218,10 @@ def limits_panel(status: dict, active: bool) -> str:
     settings = status["settings"]
     heading = text('<h2>Pracovní meze a názvy sond</h2>')
     if active:
-        return heading + text('<p>Meze lze upravit po ukončení seance.</p>')
+        return heading + text('<p>Meze lze upravit po ukončení měření.</p>')
     fields = (("minimum_c", text('Dolní mez (°C)')), ("target_c", text('Cílová teplota (°C)')),
-              ("maximum_c", text('Horní mez (°C)')), ("horizon_min", text("Horizont odhadu (min)")),
-              ("intervention_s", text('Zklidnění po zásahu (s)')))
+              ("maximum_c", text('Horní mez (°C)')), ("horizon_min", text("Předstih upozornění (min)")),
+              ("walk_min", text("Cesta k udírně (min)")), ("intervention_s", text("Pauza po přiložení nebo otevření (s)")))
     numeric = "".join(f'<label for="limit-{name}">{text(label)}</label>'
                       f'<input id="limit-{name}" type="number" step="any" required value="{settings[name]}">'
                       for name, label in fields)
@@ -212,7 +230,7 @@ def limits_panel(status: dict, active: bool) -> str:
                     for role, label in (("chamber", text('Název vnitřní sondy')), ("ambient", text('Název venkovní sondy'))))
     checked = " checked" if settings["limits_confirmed"] else ""
     help_text = (f'<details><summary>{text("Jak funguje odhad?")}</summary>'
-                 f'<p>{text("Horizont určuje, kolik minut před očekávaným poklesem k dolní mezi se má ozvat upozornění. Po přiložení nebo otevření dvířek dá Pi teplotě čas na ustálení.")}</p></details>')
+                 f'<p>{text("Předstih určuje, kolik minut před očekávaným poklesem k dolní mezi se má ozvat upozornění. Po přiložení nebo otevření dvířek dá Pi teplotě čas na ustálení.")}</p></details>')
     return (heading + help_text + text(
         '<form id="limits" data-revision="{0}">{1}{2}<label><input id="limit-confirmed" type="checkbox" '
         'required{3}>Potvrzuji pracovní meze pro tuto udírnu.</label><button type="submit">Uložit pracovní '
@@ -226,7 +244,7 @@ def limits_panel(status: dict, active: bool) -> str:
 
 def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, verifier: str, sync_clock,
                 *, clients: ClientNetworks | None = None, network_access: NetworkAccess | None = None,
-                timezone_name: str | None = None, weather: bool = True):
+                timezone_name: str | None = None, weather: bool = True, shutdown=None):
     """Oddělí servisní web od interního API a omezí původ mutací."""
     import sqlite3
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -314,14 +332,14 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
         links = ""
         simulation = text('<p class="test">TEST · simulovaná teplota</p>') if engine.simulated else ""
         if not auth.accepted(request):
-            body = (text(
+            body = '<p>' + text("Použij heslo pro web z přípravy karty. Heslo Wi-Fi ani párovací kód zde neplatí.") + '</p>' + (text(
                 '<h2>Servisní přihlášení</h2><p>Přihlášení k místnímu zařízení Udírna.</p><form id="login"><label '
                 'for="password">Servisní heslo</label><input type="password" id="password" '
                 'autocomplete="current-password" required maxlength="128"><button type="submit">Přihlásit '
                 'se</button></form>'
             ))
         else:
-            heading = text('Servis')
+            heading = text('Nastavení')
             links = nav("service")
             quality = engine.time_quality()
             if quality == "unverified" and sync_clock:
@@ -336,7 +354,9 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
                 latest_weather = engine.store.latest_weather(place["id"]) if place else None
                 inventory = probe_inventory(engine)
                 status = engine.status()
-                study = study_summary(engine.store.fuel_results(status["session"]["id"] or "")) if profile == "smoker" else None
+                if profile == "smoker":
+                    results = engine.store.fuel_results(status["session"]["id"] if active else "")
+                    recoveries = engine.store.fuel_responses()
             choices = "".join(f'<option value="{value}"{" selected" if value == profile else ""}>{text(name)}</option>'
                               for value, name in PROFILE_NAMES.items())
             disabled = " disabled" if active else ""
@@ -348,7 +368,8 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
                 choices,
                 disabled
             )
-                             + (text('<p>Profil lze změnit po ukončení seance.</p>') if active else "") + '</form>')
+                             + '<p class="hint">' + text('Profil platí pro všechna připojená zařízení. Sauna zaznamenává obě teploty bez hlídání horní meze, předpovědi přiložení a AI. Historie zůstane uložená.') + '</p>'
+                             + (text('<p>Profil lze změnit po ukončení měření.</p>') if active else "") + '</form>')
             cpu = status["health"]["cpu_temperature_c"]
             storage = text('Aktivní') if status["health"]["recording"] else text('Pozastavený')
             diagnostics = (text('<h2>Diagnostika</h2><p>Služba {0} · Záznam {1}</p>', html.escape(status["version"]), storage.lower())
@@ -361,21 +382,61 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
                 text('<h2>Počasí u udírny</h2><p>Počasí je vypnuté v nastavení služby na Pi.</p>')
             )
             analytics = ""
-            if study is not None:
+            if profile == "smoker":
+                scores = adaptive_summary(results, recoveries)
+                analytics = '<details><summary>' + text("Přesnost odhadů") + '</summary><p>'
+                analytics += text("Porovnáváme jen odhady ze stejného okamžiku v dokončených dávkách. Menší průměrná odchylka je lepší.") + '</p>'
+                for key, title, labels, pending in (
+                    ("limit", text("Čas k dolní mezi"), (text("Pětiminutový trend"), text("Dlouhý a krátký trend")),
+                     text("Čekáme na souvislý pokles k dolní mezi bez zásahu.")),
+                    ("response", text("Odezva po přiložení"), (text("Pevná rezerva 5 minut"), text("Odhad podle minulých přiložení")),
+                     text("Po naučení porovnáme odhad s dalším pozorovaným růstem teploty.")),
+                ):
+                    score = scores[key]
+                    analytics += f'<h3>{title}</h3>'
+                    if score["sessions"]:
+                        analytics += '<p>' + text("Počet dávek pro porovnání je {0}.", score["sessions"]) + '</p>'
+                        analytics += '<ul>' + ''.join(
+                            f'<li>{label} · {decimal(score[value])} min</li>'
+                            for label, value in zip(labels, ("baseline_mae", "model_mae"))) + '</ul>'
+                    else:
+                        analytics += f'<p>{pending}</p>'
+                analytics += '</details>'
+            if profile == "smoker" and weather and place:
+                study = study_summary(results)
                 count = study["sessions"]
                 detail = (text(
-                    '<p>Dokončené srovnatelné seance: {0}. Průměrná chyba trendu: {1} min · pokusného odhadu: {2} '
+                    '<p>Dokončené srovnatelné dávky: {0}. Průměrná chyba trendu: {1} min · pokusného odhadu: {2} '
                     'min.</p>',
                     count,
                     study["baseline_mae"],
                     study["shadow_mae"]
                 )
-                          if count else text('<p>Čeká na dokončené seance se srovnatelným počasím.</p>'))
-                analytics = text('<details><summary>Odhad dalšího přiložení</summary>') + detail + '</details>'
+                          if count else text('<p>Čeká na dokončené dávky se srovnatelným počasím.</p>'))
+                analytics += '<details><summary>' + text("Srovnání podle počasí") + '</summary>' + detail + '</details>'
             networks = network_panel(network_access.setting(request)) if network_access else ""
             limits = limits_panel(status, active) if profile == "smoker" else ""
-            sections = (profile_panel, probe_panel(inventory, profile), limits, networks,
-                        weather_panel, diagnostics + clock + analytics)
+            setup = (f'<h2>{text("První zprovoznění")}</h2><p>{text("Ověř připojení, rozpoznej sondy a potvrď pracovní teploty.")}</p>'
+                     f'<h3>{text("Wi-Fi Udírny")}</h3>')
+            if secure and network_access and network_access.can_edit(request) and not active:
+                setup += (f'<form id="wifi"><p id="wifi-current"></p><button id="wifi-scan" type="button">{text("Hledat sítě")}</button>'
+                          f'<label for="ssid">{text("Síť nebo skrytý název")}</label><input id="ssid" list="ssids" maxlength="32" required>'
+                          '<datalist id="ssids"></datalist><label for="wifi-key">WPA2</label>'
+                          '<input type="password" id="wifi-key" autocomplete="off" minlength="8" maxlength="63" required>'
+                          f'<p>{text("Ponech IP adresu Pi. Po změně připoj i telefon k nové síti a do 2 minut potvrď spojení. Jinak se obnoví původní síť.")}</p>'
+                          f'<button type="submit">{text("Vyzkoušet novou síť")}</button>'
+                          f'<button type="button" id="wifi-confirm" hidden>{text("Potvrdit nové spojení")}</button>'
+                          f'<button type="button" id="wifi-cancel" hidden>{text("Vrátit původní síť")}</button></form>' )
+            else:
+                setup += '<p>' + text("Wi-Fi lze měnit jen doma přes HTTPS a mimo měření.") + '</p>'
+            advanced = '<details><summary>' + text("Pokročilé") + '</summary>' + networks + diagnostics + clock + analytics + '</details>'
+            if (secure and shutdown and network_access and network_access.can_edit(request)
+                    and not active and not engine.simulated):
+                advanced += (f'<details><summary>{text("Vypnout krabičku")}</summary>'
+                             f'<p>{text("Nejdřív ukonči měření. Po vypnutí bude pro spuštění potřeba přístup ke krabičce.")}</p>'
+                             f'<button type="button" id="shutdown" data-boot="{html.escape(engine.boot_id, quote=True)}">'
+                             f'{text("Vypnout krabičku")}</button></details>')
+            sections = (setup, probe_panel(inventory, profile), limits, profile_panel, weather_panel, advanced)
             body = dashboard + '<div class="settings-grid">' + "".join(
                 f'<section>{section}</section>' for section in sections if section
             ) + '</div>'
@@ -425,6 +486,13 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
         return Response(render_csv(rows), media_type="text/csv",
                         headers={"Content-Disposition": 'attachment; filename="udirna-pocasi.csv"'})
 
+    @app.get("/probes/live")
+    def live_probes(request: Request):
+        if not auth.accepted(request):
+            raise Rejected("Nejprve se přihlas.", 401)
+        with engine.lock:
+            return probe_inventory(engine)
+
     @app.post("/probes")
     def update_probes(request: Request, body: ProbeAssignment):
         if not auth.accepted(request):
@@ -463,12 +531,50 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
         fingerprint = encoded(["web-session", body.model_dump(exclude={"request_id"})])
         return engine.mutate(key, fingerprint, change)
 
+    @app.post("/shutdown")
+    def stop_device(request: Request, body: dict):
+        if not auth.accepted(request):
+            raise Rejected("Nejprve se přihlas.", 401)
+        if not secure or not shutdown or not network_access or not network_access.can_edit(request) or engine.simulated:
+            raise Rejected("Systémové vypnutí není v tomto režimu dostupné.", 403)
+        with engine.lock:
+            if (body.get("boot") != engine.boot_id or body.get("confirm") is not True or engine.active()
+                    or engine.wifi_until > engine.now() or engine.persistence_error or engine.poweroff_pending):
+                raise Rejected("Vypnutí nelze potvrdit. Zkontroluj měření a stav zařízení.")
+            def persist():
+                engine.record("shutdown_requested")
+                return {"accepted": True}
+            engine.mutate("shutdown-web-" + engine.boot_id, "web-shutdown", persist)
+            shutdown()
+            engine.poweroff_pending = True
+        return {"accepted": True}
+
+    @app.post("/wifi")
+    def wifi(request: Request, body: dict):
+        if not auth.accepted(request):
+            raise Rejected("Nejprve se přihlas.", 401)
+        from .wifi import command
+        return command(request, engine, network_access, body)
+
+    @app.post("/monitor/view")
+    def observer(request: Request, body: dict):
+        if body.get("enable") is False:
+            with auth.lock:
+                auth.observers.pop(request.cookies.get(cookie), None)
+            return {"enabled": False}
+        if not auth.accepted(request) or not auth.observe(request, enable=True):
+            raise Rejected("Nejprve se přihlas.", 401)
+        return {"enabled": True}
+
     @app.get("/monitor", response_class=HTMLResponse)
     def monitor(request: Request):
         """Stejná měřicí služba pro přehled a provozní příkazy."""
-        if not auth.accepted(request):
-            return RedirectResponse("/", 303)
-        return monitor_page(engine.status())
+        with engine.lock:
+            write = auth.accepted(request)
+            observing = auth.observe(request)
+            if not write and not observing:
+                return RedirectResponse("/", 303)
+            return monitor_page(engine.status(), write=write, observing=observing)
 
     @app.get("/history", response_class=HTMLResponse)
     def history_view(request: Request):
@@ -481,9 +587,34 @@ def service_app(engine: Engine, origin: str, ha_url: str | None, salt: str, veri
     @app.get("/monitor/snapshot", response_class=HTMLResponse)
     def refresh_monitor(request: Request):
         """Obnoví čtecí fragment jen v existující servisní relaci."""
+        with engine.lock:
+            write = auth.accepted(request)
+            if not write and not auth.observe(request):
+                raise Rejected("Servisní přihlášení vypršelo.", 401)
+            return monitor_snapshot(engine.status(), write=write)
+
+    @app.get("/monitor/series/{identifier}")
+    def series(request: Request, identifier: Identifier,
+               after: Annotated[int, Query(ge=0, le=SQLITE_SEQUENCE_MAX)] = 0,
+               event_after: Annotated[int, Query(ge=0, le=SQLITE_SEQUENCE_MAX)] = 0,
+               samples: bool = True, events: bool = True):
+        """Short pages of only the graph fields. Never hold the lock over a full day."""
         if not auth.accepted(request):
-            raise Rejected("Servisní přihlášení vypršelo.", 401)
-        return monitor_snapshot(engine.status())
+            raise Rejected("Nejprve se přihlas.", 401)
+        with engine.lock:
+            session = engine.store.session(identifier)
+            if not session:
+                raise Rejected("Měření nebylo nalezeno.", 404)
+            page = session_samples(engine, identifier, after, 1000) if samples else None
+            audit = session_events(engine, identifier, event_after, 100) if events else None
+        boots = {}
+        values = [[s["session_elapsed_s"], int(s["role"] == "ambient"),
+                   s["value_c"] if s["quality"] == "valid" else None,
+                   boots.setdefault(s["boot_id"], len(boots)),
+                   s["utc"] if s["time_quality"] != "unverified" else None] for s in page["items"]] if page else []
+        return {"values": values, "boots": list(boots), "after": page["next_after"] if page else None,
+                "events": audit, "profile": session.get("profile", "smoker"),
+                "unknown_gap": session.get("unknown_gap", False)}
 
     @app.get("/monitor/history/{identifier}")
     def history(request: Request, identifier: Identifier,

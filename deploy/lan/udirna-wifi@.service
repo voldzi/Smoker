@@ -1,0 +1,27 @@
+[Unit]
+Description=Udirna local Wi-Fi recovery and setup
+After=network.target NetworkManager.service dhcpcd.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+RuntimeDirectory=udirna-wifi
+RuntimeDirectoryMode=0755
+StateDirectory=udirna-wifi
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/udirna/wifi_agent.py %i
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6 AF_PACKET
+ReadWritePaths=-/etc/wpa_supplicant -/etc/NetworkManager/system-connections
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

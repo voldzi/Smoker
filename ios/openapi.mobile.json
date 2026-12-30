@@ -2,9 +2,52 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Udírna · místní API pro iPhone",
-    "version": "0.3.2"
+    "version": "0.4.0"
   },
   "paths": {
+    "/api/v1/config/wifi": {
+      "post": {
+        "summary": "Wifi",
+        "operationId": "wifi_api_v1_config_wifi_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/config/networks": {
       "get": {
         "summary": "Network Settings",
@@ -575,6 +618,16 @@
           }
         ],
         "parameters": [
+          {
+            "name": "quiet_voltage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Quiet Voltage"
+            }
+          },
           {
             "name": "Idempotency-Key",
             "in": "header",
@@ -1538,6 +1591,19 @@
             "minimum": 1.0,
             "title": "Horizon Min"
           },
+          "walk_min": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 30.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Walk Min"
+          },
           "intervention_s": {
             "type": "integer",
             "maximum": 1800.0,
@@ -1775,6 +1841,18 @@
               }
             ],
             "title": "Fuel Study"
+          },
+          "fuel_advice": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fuel Advice"
           },
           "alarms": {
             "additionalProperties": true,
@@ -2203,6 +2281,13 @@
             "minimum": 10.0,
             "title": "Stale S",
             "default": 30
+          },
+          "walk_min": {
+            "type": "integer",
+            "maximum": 30.0,
+            "minimum": 0.0,
+            "title": "Walk Min",
+            "default": 3
           },
           "horizon_min": {
             "type": "number",

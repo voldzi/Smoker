@@ -121,3 +121,33 @@ def test_sauna_monitor_updates_profile_and_readiness_in_english(rig):
     assert 'data-session-key="sauna:' in fragment and 'data-ready="1"' in fragment
     assert "Probe 1 · sauna" in fragment and "Probe 2 · sauna" in fragment
     assert "When to add fuel" not in fragment
+
+def test_native_clock_accepts_timesyncd_after_boot_without_phone(tmp_path, monkeypatch):
+    from udirna import run
+
+    native = tmp_path / "native"
+    synced = tmp_path / "synchronized"
+    monkeypatch.setattr(run, "NATIVE_MARKER", native)
+    monkeypatch.setattr(run, "TIMESYNCD_READY", synced)
+    assert run.marker_quality(False, "boot", native) == "unverified"
+    synced.touch()
+    assert run.marker_quality(False, "boot", native) == "trusted"
+    assert run.marker_quality(True, "boot", native) == "unverified"
+    assert run.marker_quality(False, "boot", tmp_path / "other") == "unverified"
+    synced.unlink()
+    assert run.marker_quality(False, "boot", native) == "unverified"
+
+
+def test_native_clock_preserves_explicit_source_and_rejects_bad_markers(tmp_path, monkeypatch):
+    from udirna import run
+
+    native = tmp_path / "native"
+    synced = tmp_path / "synchronized"
+    monkeypatch.setattr(run, "NATIVE_MARKER", native)
+    monkeypatch.setattr(run, "TIMESYNCD_READY", synced)
+    synced.touch()
+    native.write_text("boot user_synced\n")
+    assert run.marker_quality(False, "boot", native) == "user_synced"
+    assert run.marker_quality(False, "another", native) == "unverified"
+    native.write_text("damaged")
+    assert run.marker_quality(False, "boot", native) == "unverified"

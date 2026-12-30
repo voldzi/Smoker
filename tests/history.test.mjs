@@ -37,3 +37,8 @@ test("a missing session timestamp splits only the affected probe", () => {
   assert.deepEqual(historySegments(rows, "ambient").map(part => part.length), [2]);
   assert.deepEqual(historyStats(rows, "chamber"), [80, 81, 82]);
 });
+
+test("whole batch includes events before the first and after the last sample", () => {
+  assert.deepEqual(history.historyBounds(4, 9, [{x: 0}, {x: 6}, {x: 12}, {x: null}]), [0, 12]);
+  assert.deepEqual(history.historyBounds(4, 9, [{x: 6}, {x: null}]), [4, 9]);
+});

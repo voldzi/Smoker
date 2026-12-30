@@ -70,7 +70,7 @@ const limits = document.querySelector("#limits");
 limits?.addEventListener("submit", (event) => {
   event.preventDefault();
   const command = {revision: Number(limits.dataset.revision), confirmed: true};
-  for (const key of ["minimum_c", "target_c", "maximum_c", "horizon_min", "intervention_s"]) {
+  for (const key of ["minimum_c", "target_c", "maximum_c", "horizon_min", "walk_min", "intervention_s"]) {
     command[key] = document.querySelector("#limit-" + key).valueAsNumber;
   }
   for (const key of ["chamber_name", "ambient_name"]) {
@@ -89,6 +89,53 @@ if (probes) {
   const chamber = document.querySelector("#probe-chamber");
   const ambient = document.querySelector("#probe-ambient");
   let saved = {chamber: chamber.value, ambient: ambient.value};
+  const progress = document.querySelector("#probe-progress");
+  const identify = document.querySelector("#identify");
+  let baseline = null, started = 0, checking = false;
+  async function liveProbes(begin = false) {
+    if (checking || document.hidden) return;
+    checking = true;
+    try {
+      const response = await fetch("/probes/live", {cache: "no-store", signal: AbortSignal.timeout(3500)});
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (!data.editable || data.config_revision !== Number(probes.dataset.revision)) throw Error();
+      for (const field of [chamber, ambient]) {
+        for (const option of field.options) {
+          const value = data.items.find(item => item.sensor_id === option.value);
+          option.disabled = value?.quality !== "valid";
+          option.textContent = option.value + " · " + (option.disabled ? "—" : value.raw_c.toFixed(1) + " °C");
+        }
+      }
+      const valid = data.items.filter(item => item.quality === "valid" && item.sample_age_s < 15);
+      identify.disabled = valid.length !== 2;
+      if (begin && valid.length === 2) {
+        baseline = new Map(valid.map(item => [item.sensor_id, item.raw_c]));
+        started = performance.now();
+        progress.textContent = tr("Zahřej v dlani jen první vychladlou sondu.");
+      }
+      if (baseline && performance.now() - started > 120000) {
+        baseline = null;
+        progress.textContent = tr("Výsledek není jednoznačný. Opakuj rozpoznání.");
+      }
+      if (baseline && valid.length === 2 && performance.now() - started >= 10000) {
+        const [first, second] = valid.map(item => [item.sensor_id, item.raw_c - baseline.get(item.sensor_id)])
+          .sort((a,b) => b[1] - a[1]);
+        if (first[1] >= 1.5 && Math.abs(second[1]) <= 0.6) {
+          baseline = null;
+          chamber.value = first[0];
+          ambient.value = second[0];
+          progress.textContent = tr("Návrh podle oteplení. Zkontroluj obě role a potvrď je.");
+        }
+      }
+    } catch {
+      baseline = null;
+      identify.disabled = true;
+      progress.textContent = tr("Odečty nejsou aktuální. Obnov stránku.");
+    } finally { checking = false; }
+  }
+  identify.addEventListener("click", () => liveProbes(true));
+  setInterval(() => liveProbes(), 5000);
   function keepDistinct(changed, other, previous) {
     if (changed.value === other.value && ![...other.options].find(option => option.value === previous)?.disabled) {
       other.value = previous;
@@ -135,8 +182,23 @@ if (networks) {
   });
 }
 
+const observe = document.querySelector("#observe");
+observe?.addEventListener("click", () => submit("/monitor/view", {enable: observe.dataset.enabled !== "1"},
+  observe, () => window.location.assign("/monitor")));
 const monitor = document.querySelector("#monitor-snapshot");
 if (monitor) {
+  const quiet = document.querySelector("#quiet-voltage");
+  if (quiet) {
+    const key = "udirna.quietVoltage";
+    try { quiet.checked = localStorage.getItem(key) === "1"; } catch { /* Session only. */ }
+    const render = () => document.documentElement.classList.toggle("quiet-voltage", quiet.checked);
+    render();
+    document.querySelector("#voltage-setting").hidden = false;
+    quiet.addEventListener("change", () => {
+      render();
+      try { localStorage.setItem(key, quiet.checked ? "1" : "0"); } catch { /* Session only. */ }
+    });
+  }
   const connection = document.querySelector("#monitor-connection");
   const refreshButton = document.querySelector("#monitor-refresh");
   const reload = document.querySelector("#reload-controls");
@@ -226,6 +288,12 @@ if (monitor) {
       if (!response.ok) throw Error(tr("Přehled není dostupný."));
       monitor.innerHTML = await response.text();
       changed = monitor.firstElementChild.dataset.sessionKey !== sessionKey;
+      if (monitor.firstElementChild.dataset.write === "0") {
+        document.querySelector("#session-controls").hidden = true;
+        reload.href = "/";
+        reload.hidden = false;
+        changed = true;
+      }
       const start = buttons.find(button => button.dataset.sessionAction === "start");
       if (start && !changed) {
         const ready = monitor.firstElementChild.dataset.ready === "1";
@@ -235,7 +303,7 @@ if (monitor) {
       lastLive = new Date();
       disconnected = false;
       monitor.classList.remove("disconnected");
-      connection.textContent = changed ? tr("Stav dávky se změnil na jiném zařízení.") : "";
+      connection.textContent = monitor.firstElementChild.dataset.write === "0" ? "" : changed ? tr("Stav dávky se změnil na jiném zařízení.") : "";
     } catch (error) {
       disconnected = true;
       monitor.classList.add("disconnected");
@@ -270,3 +338,55 @@ const stopWeather = document.querySelector("#weather-stop");
 stopWeather?.addEventListener("click", () => {
   if (window.confirm(tr("Vypnout sběr počasí?"))) submit("/weather/location", {location: null}, stopWeather);
 });
+
+const shutdown = document.querySelector("#shutdown");
+shutdown?.addEventListener("click", () => {
+  if (window.confirm(tr("Opravdu vypnout krabičku? Potom ji budeš muset zapnout ručně."))) {
+    submit("/shutdown", {boot: shutdown.dataset.boot, confirm: true}, shutdown, () => {
+      shutdown.hidden = true;
+      return tr("Příkaz přijat. Než odpojíš napájení, ověř vypnutí přímo na Pi.");
+    });
+  }
+});
+const wifi = document.querySelector("#wifi");
+if (wifi) {
+  const confirm = wifi.querySelector("#wifi-confirm");
+  const cancel = wifi.querySelector("#wifi-cancel");
+  const scan = wifi.querySelector("#wifi-scan");
+  const test = wifi.querySelector("button[type=submit]");
+  const key = "wifi-trial";
+  function display(reply) {
+    const current = wifi.querySelector("#wifi-current");
+    current.textContent = reply.available ? [reply.ssid, reply.signal != null ? reply.signal + " dBm" : ""].join(" ")
+      : tr("Správa Wi-Fi vyžaduje místní službu na Pi.");
+    const list = wifi.querySelector("#ssids");
+    list.replaceChildren(...reply.networks.map(name => new Option(name, name)));
+    test.hidden = !reply.available || reply.pending;
+    confirm.hidden = !reply.pending || !sessionStorage.getItem(key);
+    cancel.hidden = confirm.hidden;
+    if (!reply.pending) sessionStorage.removeItem(key);
+    return reply.pending ? tr("Ověř nové spojení nebo počkej na automatický návrat.") : "";
+  }
+  function status() { return submit("/wifi", {action: "status"}, scan, display); }
+  scan.addEventListener("click", async () => {
+    if (await submit("/wifi", {action: "scan"}, scan)) setTimeout(status, 2500);
+  });
+  wifi.addEventListener("submit", event => {
+    event.preventDefault();
+    if (test.hidden || !window.confirm(tr("Vyzkoušet novou síť"))) return;
+    const field = wifi.querySelector("#wifi-key");
+    const payload = {action: "try", ssid: wifi.querySelector("#ssid").value,
+      password: field.value, attempt: crypto.randomUUID()};
+    field.value = "";
+    sessionStorage.setItem(key, payload.attempt);
+    submit("/wifi", payload, test, display);
+  });
+  cancel.addEventListener("click", () => submit("/wifi",
+    {action: "cancel", attempt: sessionStorage.getItem(key)}, cancel, () => {
+      cancel.hidden = confirm.hidden = true;
+      return tr("Ověř připojení v původní síti.");
+    }));
+  confirm.addEventListener("click", () => submit("/wifi",
+    {action: "confirm", attempt: sessionStorage.getItem(key)}, confirm, display));
+  status();
+}

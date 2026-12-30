@@ -4,13 +4,13 @@
 
 [English](README.en.md) · [Instalace na Pi](docs/INSTALL_PI.cs.md) · [Nastavení a nápověda](docs/USE_PI.cs.md) · [Licence MIT](LICENSE)
 
-**[Verze 0.3.2](https://github.com/voldzi/Smoker/releases/tag/v0.3.2)** · [Aktualizace z 0.3.1](docs/INSTALL_PI.cs.md#aktualizace)
+**Raspberry Pi 0.4.0** · [Vydání a stažení](https://github.com/voldzi/Smoker/releases/tag/v0.4.0) · [Aktualizace z 0.3.2](docs/INSTALL_PI.cs.md#aktualizace) · [Ukázky na VCode](https://vcode.zeleznalady.cz/aplikace/udirna/)
 
-Webová historie teď ukáže konec seance i tehdy, když ho Pi zapsalo až po zastavení časomíry. Oprava platí také pro starší dávky. Uložené teploty, přiřazení sond a párování zůstávají zachované.
+Před zahájením zkontroluj čerstvost obou teplot a napájení. Po přiložení se Pi učí, jak dlouho udírna obvykle reaguje. Odhad funguje místně. V historii uvidíš celý průběh. [Průvodce Wi-Fi a soukromý QR kód](docs/INSTALL_PI.cs.md#wi-fi).
 
-![Český přehled testovací dávky Pastrami. Obě sondy, stáří měření, záznam přiložení a pracovní teploty.](docs/images/monitor.cs.png)
+![Český webový přehled ukázkové dávky s teplotou v komoře, druhou sondou a průběhem měření.](docs/images/monitor.cs.png)
 
-*Web přímo ze simulátoru. Simulátor má záměrně neověřený kalendářní čas, délku seance měří nezávisle.*
+*Web v Raspberry Pi 0.4.0 s ukázkovými daty.*
 
 ## Co chceš udělat?
 
@@ -24,19 +24,17 @@ Webová historie teď ukáže konec seance i tehdy, když ho Pi zapsalo až po z
 
 ## Ukázka bez hardwaru
 
-Na macOS nebo Linuxu potřebuješ Git, Python **3.11 až 3.14** a modul `venv`. Příkazy spusť ve stejném terminálu. Simulátor naslouchá jen na tomto počítači.
+V rozbaleném adresáři s tímto README spusť příkazy v jednom terminálu na macOS nebo Linuxu. Potřebuješ Python **3.11 až 3.14** a modul `venv`. Ukázka běží pouze na tomto počítači.
 
 ```sh
-git clone --depth 1 --branch v0.3.2 https://github.com/voldzi/Smoker.git Smoker-0.3.2 &&
-cd Smoker-0.3.2 &&
 python3 -m venv .venv &&
 .venv/bin/python -m pip install -r requirements.lock &&
 PYTHONPATH=src .venv/bin/python -m simulator.run --speed 30
 ```
 
 1. Otevři [místní ukázku](http://127.0.0.1:8080/) a zadej jednorázově vygenerované servisní heslo z terminálu.
-2. V **Přehledu** pojmenuj dávku a zahaj seanci. Za deset sekund skutečného času uběhne v ukázce pět minut.
-3. Zvol **Přiložil jsem**, po několika odečtech seanci ukonči a v **Historii** vyber její název. Uvidíš obě křivky a zaznamenanou událost. Data si můžeš stáhnout jako CSV nebo JSON.
+2. V **Přehledu** pojmenuj dávku a zvol **Začít měřit**. Za deset sekund skutečného času uběhne v ukázce pět minut.
+3. Zvol **Přiložil jsem**, po několika odečtech měření ukonči a v **Historii** vyber její název. Uvidíš obě křivky a zaznamenanou událost. Data si můžeš stáhnout jako CSV nebo JSON.
 
 Příkaz `Ctrl+C` simulátor zastaví. Pro uchování testovací historie mezi spuštěními přidej na konec příkazu `--directory "$HOME/.smoker-demo"`. Bez této volby je úložiště dočasné.
 
@@ -58,7 +56,7 @@ Přístroj slouží k dohledu. Oheň ani topení neovládá. Ukázkové teploty 
 | Doprovodné aplikace | `https://<IP-Pi>:8444` | Bonjour nebo ruční adresa a samostatné heslo aplikace |
 | Interní API | `http://127.0.0.1:8765` | Pouze na Pi, vlastní token |
 
-Web funguje samostatně. Doprovodné aplikace pro iPhone (iOS 18+) a Apple TV (tvOS 18+) používají stejná data. Tento repozitář obsahuje službu pro Pi, web, nástroje, ukázku MQTT a specifikace API. Zdrojové kódy klientů Apple jsou vedené samostatně.
+Web funguje samostatně. Připravované doprovodné aplikace **Udírna 1.4.0 pro iPhone (iOS 18+)** a **Udírna 1.4.0 pro Apple TV (tvOS 18+)** čtou stejná data z Pi. Tento repozitář obsahuje službu pro Pi, web, nástroje, ukázku MQTT a specifikace API.
 
 **Porty ponech v privátní síti.** Pro přístup zvenku použij vlastní VPN. Počasí je ve výchozím stavu vypnuté. Po jeho zapnutí dostává Open-Meteo souřadnice zvolené lokality. Volitelný MQTT most publikuje údaje na zvolený broker. [Záloha a správa dat](docs/USE_PI.cs.md)
 

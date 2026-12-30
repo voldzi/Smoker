@@ -2,19 +2,20 @@
 
 [English](INSTALL_PI.en.md) · [Přehled](../README.md)
 
-**Vydání 0.3.2** · [Stáhnout zdroje a kontrolní součet](https://github.com/voldzi/Smoker/releases/tag/v0.3.2)
+**Pi 0.4.0**
 
-Pro novou instalaci začni krokem 1. Pokud už měříš s verzí 0.3.1, přejdi přímo na [aktualizaci](#aktualizace).
+Pro novou instalaci začni krokem 1. Pokud už měříš s verzí 0.3.2, přejdi přímo na [aktualizaci](#aktualizace).
 
 Tento postup je pro samostatnou instalaci v místní síti. Použij Raspberry Pi OS Lite 64 bit s Pythonem 3.11–3.14. U 32bitové instalace potřebuješ kompatibilní balíčky pro konkrétní systém a Python. Při prvním stažení balíčků a nastavování hodin potřebuješ síť s internetem. Potom Pi měří a ukládá historii místně.
 
-**Stažení bez Gitu.** Z vydání stáhni do stejného adresáře soubory `udirna-pi-0.3.2.tar.gz` a `udirna-pi-0.3.2.tar.gz.sha256`. V kroku 3 nebo při aktualizaci můžeš místo klonování použít následující příkazy. Pokračuj jen po úspěšné kontrole a rozbalení do prázdného adresáře.
+**Příprava zdrojů.** Z [vydání Smoker 0.4.0](https://github.com/voldzi/Smoker/releases/tag/v0.4.0) stáhni [zdrojový archiv](https://github.com/voldzi/Smoker/releases/download/v0.4.0/udirna-pi-0.4.0.tar.gz) a [kontrolní součet SHA-256](https://github.com/voldzi/Smoker/releases/download/v0.4.0/udirna-pi-0.4.0.tar.gz.sha256). Ulož oba soubory do domovské složky na Pi. Pokud už máš ověřený a rozbalený archiv, použij jeho adresář.
 
 ```sh
-sha256sum -c udirna-pi-0.3.2.tar.gz.sha256 &&
-mkdir Smoker-0.3.2 &&
-tar -xzf udirna-pi-0.3.2.tar.gz -C Smoker-0.3.2 --strip-components=1 &&
-cd Smoker-0.3.2 && pwd
+cd "$HOME" &&
+sha256sum -c udirna-pi-0.4.0.tar.gz.sha256 &&
+mkdir Smoker-0.4.0 &&
+tar -xzf udirna-pi-0.4.0.tar.gz -C Smoker-0.4.0 --strip-components=1 &&
+cd Smoker-0.4.0 && pwd
 ```
 
 ## 1. Připoj sondy
@@ -53,11 +54,10 @@ Před vytvořením certifikátu zkontroluj datum a čas. Veřejný postup použ�
 
 ## 3. Založ novou konfiguraci
 
-Stáhni konkrétní vydání do nového adresáře. Ukázková IP adresa, síť a ID sond níže jsou zástupné hodnoty.
+Přejdi do adresáře se zdroji. Ukázková IP adresa, síť a ID sond níže jsou zástupné hodnoty.
 
 ```sh
-git clone --depth 1 --branch v0.3.2 https://github.com/voldzi/Smoker.git Smoker-0.3.2 &&
-cd Smoker-0.3.2 && pwd
+cd "$HOME/Smoker-0.4.0" && pwd
 ```
 
 Založ oddělené prostředí a účet služby.
@@ -70,7 +70,7 @@ sudo /opt/udirna/venv/bin/python -m pip install -r requirements.lock
 sudo /opt/udirna/venv/bin/python -m pip install --no-deps .
 ```
 
-Ověř, že příkaz vypíše `0.3.2`, než vytvoříš konfiguraci.
+Ověř, že příkaz vypíše `0.4.0`, než vytvoříš konfiguraci.
 
 ```sh
 sudo /opt/udirna/venv/bin/python -I -c 'from udirna import VERSION; print(VERSION)'
@@ -124,7 +124,7 @@ Pokud se web po restartu neotevře, porovnej `ip -br -4 address` s adresou z ins
 
 ## Aktualizace
 
-Tímto postupem přejdeš z **0.3.1 na 0.3.2**, pokud jsi původní verzi instaloval podle tohoto návodu s jednotkou `udirna.service`. Zkontroluj verzi a stav služby. Jestli používáš jiné umístění nebo jinou verzi, přizpůsob kroky své instalaci.
+Tímto postupem přejdeš z **0.3.2 na 0.4.0**, pokud jsi původní verzi instaloval podle tohoto návodu s jednotkou `udirna.service`. Zkontroluj verzi a stav služby. Jestli používáš jiné umístění nebo jinou verzi, přizpůsob kroky své instalaci.
 
 ```sh
 sudo /opt/udirna/venv/bin/python -I -c 'from udirna import VERSION; print(VERSION)'
@@ -134,23 +134,21 @@ systemctl is-active udirna.service
 Ukonči aktivní seanci. V historii si vyber dokončenou dávku s jedním přiložením pro pozdější kontrolu. Ujisti se, že máš místo na kopii prostředí, konfigurace a databáze. V domovském adresáři stáhni zdroje do nové složky. Kroky s `setup_lan init` přeskoč.
 
 ```sh
-cd "$HOME" &&
-git clone --depth 1 --branch v0.3.2 https://github.com/voldzi/Smoker.git Smoker-0.3.2 &&
-cd Smoker-0.3.2 && pwd
+cd "$HOME/Smoker-0.4.0" && pwd
 ```
 
-Spusť celý blok v adresáři `Smoker-0.3.2`. Nejprve se sestaví instalační balíček a vytvoří se soukromá záloha. **Poznamenej si vypsanou cestu** pro případ návratu. Příkaz zálohy kontroluje integritu kopie SQLite. Služba se zastaví až před výměnou balíčku. Závislosti obou vydání jsou stejné.
+Spusť celý blok v adresáři `Smoker-0.4.0`. Nejprve se sestaví instalační balíček a vytvoří se soukromá záloha. **Poznamenej si vypsanou cestu** pro případ návratu. Příkaz zálohy kontroluje integritu kopie SQLite. Služba se zastaví až před výměnou balíčku. Závislosti obou vydání jsou stejné.
 
 ```sh
 (
   set -eu
   python3 -m venv .build
   .build/bin/python -m pip wheel --no-deps --wheel-dir dist .
-  wheel="$PWD/dist/udirna_core-0.3.2-py3-none-any.whl"
+  wheel="$PWD/dist/udirna_core-0.4.0-py3-none-any.whl"
   test -f "$wheel"
   python=/opt/udirna/venv/bin/python
-  sudo "$python" -I -c 'from udirna import VERSION; assert VERSION == "0.3.1", VERSION'
-  backup=$(sudo mktemp -d /var/backups/udirna-0.3.1.XXXXXXXX)
+  sudo "$python" -I -c 'from udirna import VERSION; assert VERSION == "0.3.2", VERSION'
+  backup=$(sudo mktemp -d /var/backups/udirna-0.3.2.XXXXXXXX)
   echo "$backup"
   sudo cp -a /etc/udirna "$backup/config"
   sudo cp -a /opt/udirna/venv "$backup/venv"
@@ -158,13 +156,13 @@ Spusť celý blok v adresáři `Smoker-0.3.2`. Nejprve se sestaví instalační 
   sudo systemctl stop udirna.service
   sudo "$python" -I -m pip install --no-index --no-deps "$wheel"
   sudo "$python" -I -m pip check
-  sudo "$python" -I -c 'from udirna import VERSION; assert VERSION == "0.3.2", VERSION'
+  sudo "$python" -I -c 'from udirna import VERSION; assert VERSION == "0.4.0", VERSION'
   sudo systemctl start udirna.service
   systemctl is-active udirna.service
 )
 ```
 
-Po spuštění musí být služba `active` a příkaz pro kontrolu verze musí vypsat `0.3.2`. Ověř obě živé teploty, původní ID sond a přístup z dříve spárované aplikace, pokud ji používáš. V **Historii** otevři vybranou dávku, zvol **Okolo přiložení** a případně **Celé načtené okno**. Projdi okna až do konce. Uvidíš začátek, jedno přiložení a ukončení seance. Oprava čte stávající záznamy bez migrace databáze.
+Po spuštění ověř stav `active`, verzi 0.4.0, obě živé teploty, původní ID sond a přístup z dříve spárované aplikace. V **Historii** otevři dávku, zvol **Okolo přiložení** a potom **Celá dávka**. Ověř začátek, přiložení a konec. Průvodce Wi-Fi se instaluje zvlášť, viz [Wi-Fi](#wi-fi).
 
 ### Návrat k předchozí verzi
 
@@ -173,15 +171,51 @@ Pokud výměna balíčku selže nebo se služba nespustí, zkontroluj `sudo jour
 ```sh
 (
   set -eu
-  backup=/var/backups/udirna-0.3.1.XXXXXXXX
+  backup=/var/backups/udirna-0.3.2.XXXXXXXX
   sudo test -x "$backup/venv/bin/python"
-  sudo test ! -e /opt/udirna/venv-failed-0.3.2
+  sudo test ! -e /opt/udirna/venv-failed-0.4.0
   sudo systemctl stop udirna.service
-  sudo mv -T /opt/udirna/venv /opt/udirna/venv-failed-0.3.2
+  sudo mv -T /opt/udirna/venv /opt/udirna/venv-failed-0.4.0
   sudo cp -a "$backup/venv" /opt/udirna/venv
   sudo systemctl start udirna.service
   systemctl is-active udirna.service
 )
 ```
 
-Znovu ověř verzi `0.3.1`, obě čerstvá měření a historii. Záloha obsahuje soukromé klíče a přístupové údaje. Uchovej ji mimo veřejný repozitář a chraň i její kopii mimo kartu. [Správa dat](USE_PI.cs.md)
+Znovu ověř verzi `0.3.2`, obě čerstvá měření a historii. Záloha obsahuje soukromé klíče a přístupové údaje. Uchovej ji mimo veřejný repozitář a chraň i její kopii mimo kartu. [Správa dat](USE_PI.cs.md)
+
+## Wi-Fi
+
+**Už mám připravenou krabičku.** Na iPhonu otevři Nastavení Udírny. U nespárované aplikace zvol **Načíst soukromý kód** nebo zadej adresu a heslo aplikace. Po spárování vyber **Wi-Fi Udírny**. Heslo k webu je jiné. Kód pro párování má stejnou hodnotu jako heslo aplikace. Nedávej ho do fotogalerie, na GitHub ani do e-mailu.
+
+**Teprve připravuji kartu.** Začni Raspberry Pi Imagerem. Pro první přístup nastav Wi-Fi v Imageru nebo použij ethernetový kabel a dokonči kroky 1–4. Rezervuj IP pro Wi-Fi adaptér Pi. Vlastní instalační obraz se s tímto archivem nedodává.
+
+### Volitelná správa domácí Wi-Fi
+
+V rozbaleném adresáři spusť následující příkazy. Průvodce obsluhuje jednu síť WPA2 Personal na `wlan0`. Podporuje NetworkManager a samostatnou konfiguraci `/etc/wpa_supplicant/wpa_supplicant-wlan0.conf` s omezenými oprávněními. Služba běží samostatně, přijímá povely místní zásuvkou a po instalaci ponechá nastavení sítě beze změny.
+
+```sh
+sudo apt install iw wpasupplicant qrencode
+sudo install -D -o root -g root -m 0755 deploy/lan/wifi_agent.py /usr/local/lib/udirna/wifi_agent.py
+sudo install -o root -g root -m 0644 deploy/lan/udirna-wifi@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now udirna-wifi@udirna.service
+systemctl is-active udirna-wifi@udirna.service
+sudo /opt/udirna/venv/bin/python -m udirna.setup_lan credentials --qr
+```
+
+1. Na iPhonu nebo na přihlášeném webu přes HTTPS otevři **Wi-Fi Udírny**. Připoj se z domácí sítě a ukonči případné měření. Přes VPN lze měřit, změna Wi-Fi z VPN je zablokovaná.
+2. Vyhledej síť nebo napiš její přesný název a heslo. Tato verze předpokládá stejnou rezervovanou IP, podsíť a identitu Pi. Na jinou adresu nejdřív připrav certifikáty a nový postup připojení.
+3. Přepni telefon do vybrané sítě. Vrať se do průvodce a do **120 sekund** potvrď spojení. Při špatném hesle nebo chybějícím potvrzení se pomocná služba pokusí obnovit původní profil. Během zkoušky nevypínej napájení.
+4. Zkontroluj, že se mění stáří vzorků obou sond. Když není dostupná ani původní síť, použij kabel a místní správu systému. Nezakládej novou konfiguraci a nemaž databázi. Po obnovení původní adresy zkus dřívější párování.
+
+### První připojení bez domácí Wi-Fi · zkušební režim
+
+Pouze pro správce samostatné nové karty s NetworkManagerem, podporou přístupového bodu a prázdnou historií. Tento postup zatím vyžaduje zkoušku na oddělené kartě. Předem zajisti přístup přes kabel nebo místní konzoli. Připrav QR pro aplikaci podle postupu výše. V soukromém terminálu spusť
+
+```sh
+sudo apt install dnsmasq-base
+sudo /usr/bin/python3 -I -B /usr/local/lib/udirna/wifi_agent.py --arm-setup
+```
+
+Uschovej druhý kód pro jednorázovou Wi-Fi, potvrď `YES` a řádně vypni Pi. Odpoj kabel sítě a zapni Pi. Na dalším startu bez síťové trasy se může až na 10 minut objevit zabezpečená síť `Udirna-…` pro jeden telefon. Zvol ji na telefonu, zůstaň připojený i bez internetu a uvnitř Udírny použij kód pro aplikaci. Do průvodce zadej domácí síť a potvrď připojení podle kroků 2–4. Po vypršení času nebo restartu se instalační síť sama znovu nezapne. Oba kódy chraň před cizími lidmi.

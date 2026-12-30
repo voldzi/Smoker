@@ -142,6 +142,16 @@ def test_mobile_history_events_page_scopes_and_projects_audit(rig):
     action(http, f"/sessions/{first_id}/finish", "events-finish").raise_for_status()
     rig.tick(None, 12)
     rig.tick(80, 12)
+    # Current devices separate idle errors. Also exercise the 0.3.2 database
+    # shape, where a late reading error was tied to the last finished batch.
+    assert rig.db.events(first_id)[-1]["event"] == "session_finished"
+    with rig.db.transaction():
+        copied = rig.db.db.execute(
+            "INSERT INTO events(session_id,payload) SELECT ?, json_set(payload,'$.session_id',?) "
+            "FROM events WHERE session_id IS NULL AND json_extract(payload,'$.event')='sensor_read_error' LIMIT 1",
+            (first_id, first_id),
+        )
+        assert copied.rowcount == 1
     assert any(event["event"] == "sensor_read_error" for event in rig.db.events(first_id))
     second_id = action(http, "/sessions", "events-second-session").json()["id"]
     action(http, f"/sessions/{second_id}/refuel", "events-door", {"reason": "door"}).raise_for_status()
@@ -599,3 +609,62 @@ def test_web_batch_refuel_receipt_and_timed_history(rig):
     assert events[0]["reason"] == "refuel" and events[0]["session_elapsed_s"] is not None
     assert "Ověření webu" in web.get("/history").text
     assert "Orientačně k dolní mezi" not in web.get("/monitor/snapshot").text
+
+def test_quiet_voltage_is_per_request_and_never_acks_or_hides_other_alerts(rig):
+    from udirna.models import Reading
+    from udirna.monitor import monitor_page
+
+    http = client(rig)
+    rig.engine.ingest({"chamber": Reading(80), "ambient": Reading(12)}, {"power_status": 0x50005})
+    alarm = rig.engine.alarms["DEVICE_HEALTH"]
+    assert alarm["reason"] == "undervoltage" and alarm["phase"] == "ACTIVE"
+    quiet = "/notifications/claim?quiet_voltage=true"
+    assert action(http, quiet, "skip-low-voltage").json()["notification"] is None
+    assert not alarm["acknowledged"] and not alarm.get("dispatch")
+    page = monitor_page(rig.engine.status())
+    assert 'id="quiet-voltage"' in page and 'class="voltage-short"' in page
+    assert "Aktivní výstrahy" not in page
+    action(http, "/notifications/test", "test-other-alarm")
+    assert action(http, quiet, "test-ok-quiet").json()["notification"]["kind"] == "TEST"
+    assert action(http, "/notifications/claim", "normal-voltage").json()["notification"]["id"] == alarm["id"]
+    rig.engine.disk_free = 100 * 1024 * 1024
+    rig.engine._evaluate(rig.engine.now())
+    assert alarm["reason"] == "disk_low"
+    assert "Aktivní výstrahy" in monitor_page(rig.engine.status())
+    assert action(http, quiet, "still-disk-low").json()["notification"]["id"] == alarm["id"]
+    rig.engine.persistence_error = True
+    rig.engine._evaluate(rig.engine.now())
+    assert alarm["reason"] == "history_not_recorded"
+    assert action(http, quiet, "still-history").json()["notification"]["id"] == alarm["id"]
+    rig.engine.persistence_error = False
+    rig.engine.disk_free = 512 * 1024 * 1024
+    rig.engine._evaluate(rig.engine.now())
+    assert not rig.engine.can_claim(quiet_voltage=True)
+    assert rig.engine.can_claim()
+
+
+def test_idle_power_changes_are_audited_outside_the_finished_session(rig):
+    import json
+    from udirna.models import Reading
+
+    session = rig.warm()
+    readings = {"chamber": Reading(80), "ambient": Reading(12)}
+    rig.engine.ingest(readings, {"power_status": 0})
+    rig.engine.intervene(session, "refuel")
+    rig.engine.finish(session)
+    rig.engine._save()
+    before = rig.db.events(session)
+    assert before[-1]["event"] == "session_finished"
+    assert any(e["event"] == "power_changed" for e in before)
+    assert any(e["event"] == "intervention" for e in before)
+    for flags in (0x50005, 0x50000, 0x50005):
+        rig.clock.step(5)
+        rig.engine.ingest(readings, {"power_status": flags})
+    assert rig.db.events(session) == before
+    idle = [json.loads(row[0]) for row in rig.db.db.execute(
+        "SELECT payload FROM events WHERE session_id IS NULL ORDER BY seq"
+    )]
+    assert [e["flags"] for e in idle if e["event"] == "power_changed"][-3:] == [0x50005, 0x50000, 0x50005]
+    assert all(e["session_elapsed_s"] is None for e in idle)
+    assert any(e["event"] == "alarm_active" and e["alarm"]["reason"] == "undervoltage" for e in idle)
+    assert rig.engine.session["id"] == session and rig.engine.session["state"] == "FINISHED"

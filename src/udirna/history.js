@@ -3,9 +3,9 @@ const webLocale = globalThis.udirnaLocale ?? {};
 const tr = (message) => webLocale.messages?.[message] ?? message;
 const historyRoles = ["chamber", "ambient"];
 const historyEventLabels = {
-  session_started: tr("Začátek seance"), monitoring_started: tr("Začátek sledování"),
-  session_finished: tr("Ukončení seance"), session_recovery: tr("Obnova po restartu"),
-  session_resumed: tr("Pokračování seance"), alarm_active: tr("Alarm"), alarm_resolved: tr("Alarm odezněl"),
+  session_started: tr("Začátek měření"), monitoring_started: tr("Začátek sledování"),
+  session_finished: tr("Ukončení měření"), session_recovery: tr("Obnova po restartu"),
+  session_resumed: tr("Pokračování měření"), alarm_active: tr("Alarm"), alarm_resolved: tr("Alarm odezněl"),
   alarm_acknowledged: tr("Potvrzení alarmu"), alarm_reason_changed: tr("Důvod alarmu se změnil"),
   settings_changed: tr("Změna nastavení"), sensor_read_error: tr("Chyba sondy"),
   measurement_cycle_gap: tr("Mezera v měření"), history_paused_low_space: tr("Záznam pozastaven"),
@@ -23,7 +23,8 @@ const historyDate = new Intl.DateTimeFormat(webLocale.language ?? "cs", {
 function spent(seconds) {
   const whole = Math.max(0, Math.round(seconds));
   const minutes = Math.floor(whole / 60);
-  return minutes + ":" + String(whole % 60).padStart(2, "0");
+  const display = minutes >= 60 ? Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0") : minutes;
+  return display + ":" + String(whole % 60).padStart(2, "0");
 }
 
 function historyLabel(stamp) {
@@ -32,7 +33,7 @@ function historyLabel(stamp) {
     const date = new Date(stamp.utc);
     if (Number.isFinite(date.getTime())) return [elapsed, historyDate.format(date)].filter(Boolean).join(" · ");
   }
-  return elapsed ?? tr("Čas neověřen");
+  return elapsed ?? tr("Hodiny nejsou nastavené");
 }
 
 function historyEventLabel(event) {
@@ -41,7 +42,7 @@ function historyEventLabel(event) {
   return (historyEventLabels[event.kind] ?? tr("Provozní událost")) + (alarm ? " · " + alarm : "");
 }
 
-/** Skutečná délka seance vylučuje neověřené mezery po restartu. */
+/** Skutečná délka měření vylučuje neověřené mezery po restartu. */
 function projectHistory(samples) {
   const rows = [];
   const gaps = new Set();
@@ -80,7 +81,7 @@ function historySegments(rows, role) {
 function historyStats(rows, role) {
   const values = rows.filter(row => row.role === role && row.quality === "valid" && Number.isFinite(row.value_c))
     .map(row => row.value_c);
-  return values.length ? [Math.min(...values), values.reduce((a, b) => a + b, 0) / values.length, Math.max(...values)] : null;
+  return values.length ? [values.reduce((a, b) => Math.min(a, b)), values.reduce((a, b) => a + b, 0) / values.length, values.reduce((a, b) => Math.max(a, b))] : null;
 }
 
 function drawHistory(chart, rows, markers, xmin, xmax) {
@@ -96,8 +97,8 @@ function drawHistory(chart, rows, markers, xmin, xmax) {
     chart.append(svg("text", {x: 24, y: 55, class: "chart-tick"}, tr("V tomto čase není platná teplota.")));
     return;
   }
-  const bottom = Math.floor((Math.min(...values) - 1) / 5) * 5;
-  const top = Math.ceil((Math.max(...values) + 1) / 5) * 5;
+  const bottom = Math.floor((values.reduce((a, b) => Math.min(a, b)) - 1) / 5) * 5;
+  const top = Math.ceil((values.reduce((a, b) => Math.max(a, b)) + 1) / 5) * 5;
   const x = seconds => 62 + 540 * (seconds - xmin) / Math.max(1, xmax - xmin);
   const end = Math.max(xmin + 1, xmax);
   for (const [seconds, anchor] of [[xmin, "start"], [(xmin + end) / 2, "middle"], [end, "end"]]) {
@@ -121,10 +122,32 @@ function drawHistory(chart, rows, markers, xmin, xmax) {
         chart.append(svg("circle", {cx: x(segment[0].x), cy: y(segment[0].value_c), r: 3, class: "dot-" + role}));
         continue;
       }
-      const path = segment.map((row, index) => (index ? "L" : "M") + x(row.x) + " " + y(row.value_c)).join(" ");
+      const buckets = new Map();
+      for (const row of segment) {
+        const pixel = Math.floor(x(row.x));
+        const bucket = buckets.get(pixel) ?? [row, row, row, row];
+        if (row.value_c < bucket[1].value_c) bucket[1] = row;
+        if (row.value_c > bucket[2].value_c) bucket[2] = row;
+        bucket[3] = row;
+        buckets.set(pixel, bucket);
+      }
+      const trace = [...buckets.values()].flatMap(bucket => [...new Set(bucket)].sort((a, b) => a.x - b.x));
+      const path = trace.map((row, index) => (index ? "L" : "M") + x(row.x) + " " + y(row.value_c)).join(" ");
       chart.append(svg("path", {d: path, class: "chart-" + role}));
     }
   }
+}
+
+// Include start and finish even when the first or last sample is seconds away.
+function historyBounds(start, end, markers) {
+  let left = start, right = end;
+  for (const {x} of markers) {
+    if (Number.isFinite(x)) {
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+    }
+  }
+  return [left, right];
 }
 
 function mountHistory() {
@@ -134,10 +157,7 @@ function mountHistory() {
   const timeline = find("window");
   const from = find("from");
   const to = find("to");
-  const previous = find("previous");
-  const next = find("next");
   const reload = find("reload");
-  const more = find("more-events");
   const status = find("state");
   const exportLink = find("export");
   const chart = find("chart");
@@ -145,13 +165,12 @@ function mountHistory() {
   const recent = find("recent");
   const around = find("refuel");
   const exportJSON = find("export-json");
-  let cursors = [0];
-  let nextAfter = null;
-  let eventAfter = null;
   let projected = {rows: [], missingTime: false};
   let points = [];
   let events = [];
   let pending;
+  let windowTitle;
+  let warnings = "";
 
   function render() {
     const first = points[Number(from.value)];
@@ -166,7 +185,9 @@ function mountHistory() {
       return {event, x};
     }).filter(marker => marker.x === null ||
       (marker.x >= start || from.value === "0") && (marker.x <= end || to.value === to.max));
-    drawHistory(chart, rows, markers, start, end);
+    const [left, right] = historyBounds(start, end, markers);
+    drawHistory(chart, rows, markers, left, right);
+    status.textContent = windowTitle + " · " + tr("Počet vzorků") + " " + rows.length + warnings;
     const stats = find("stats");
     stats.replaceChildren();
     for (const role of historyRoles) {
@@ -177,6 +198,7 @@ function mountHistory() {
         ? " · min " + historyNumber.format(values[0]) + tr(" °C, průměr ") + historyNumber.format(values[1]) +
           " °C, max " + historyNumber.format(values[2]) + " °C"
         : tr(" · žádná platná hodnota"));
+      paragraph.textContent = paragraph.textContent.replaceAll(" °C", "\u00a0°C");
       stats.append(paragraph);
     }
     const list = find("events");
@@ -190,38 +212,49 @@ function mountHistory() {
   }
 
   function controls(busy) {
-    previous.disabled = busy || cursors.length === 1;
-    next.disabled = busy || nextAfter === null;
     reload.disabled = busy;
     whole.disabled = recent.disabled = busy || !points.length;
     around.disabled = busy || !points.length || !events.some(event => event.kind === "intervention" &&
       event.reason === "refuel" && Number.isFinite(event.session_elapsed_s));
-    more.hidden = eventAfter === null;
-    more.disabled = busy;
   }
 
-  async function load(page, cursor = 0) {
+  async function load() {
     pending?.abort();
     const request = new AbortController();
     pending = request;
     const identifier = session.value;
-    timeline.hidden = cursor === 0;
+    timeline.hidden = true;
     find("selection").textContent = session.selectedOptions[0].textContent;
     status.textContent = tr("Načítám historii.");
     controls(true);
-    const timeout = setTimeout(() => request.abort(), 6000);
     try {
-      const query = new URLSearchParams({after: String(page.at(-1)), event_after: String(cursor)});
-      const response = await fetch("/monitor/history/" + encodeURIComponent(identifier) + "?" + query,
-        {signal: request.signal, cache: "no-store"});
-      if (response.status === 401) throw new Error(tr("Servisní přihlášení vypršelo. Přihlas se v části Servis."));
-      if (!response.ok) throw new Error(tr("Historii se nepodařilo načíst."));
-      const data = await response.json();
-      if (pending !== request) return;
-      if (!cursor) {
-        cursors = page;
-        nextAfter = data.samples.next_after;
-        projected = projectHistory(data.samples.items);
+      // Read all compact graph pages independently of the event cursor.
+      let after = 0, audit = 0, data;
+      const rows = [], allEvents = [];
+      do {
+        const query = new URLSearchParams({samples: String(after !== null), events: String(audit !== null),
+          after: String(after ?? 0), event_after: String(audit ?? 0)});
+        const timeout = setTimeout(() => request.abort(), 12000);
+        try {
+          const response = await fetch("/monitor/series/" + encodeURIComponent(identifier) + "?" + query,
+            {signal: request.signal, cache: "no-store"});
+          if (response.status === 401) throw new Error(tr("Servisní přihlášení vypršelo. Přihlas se v části Servis."));
+          if (!response.ok) throw new Error(tr("Historii se nepodařilo načíst."));
+          data = await response.json();
+        } finally { clearTimeout(timeout); }
+        if (pending !== request) return;
+        for (const [t, outside, v, boot, utc] of data.values) {
+          rows.push({session_elapsed_s: t, role: outside ? "ambient" : "chamber", value_c: v,
+            boot_id: data.boots[boot], quality: v === null ? "error" : "valid",
+            utc, time_quality: utc ? "trusted" : "unverified"});
+        }
+        allEvents.push(...(data.events?.items ?? []));
+        after = data.after;
+        audit = data.events?.next_after ?? null;
+        status.textContent = tr("Načítám historii.") + " " + rows.length;
+      } while (after !== null || audit !== null);
+      {
+        projected = projectHistory(rows);
         points = [...new Map(projected.rows.map(row => [row.x, row])).values()];
         document.querySelector(".legend-chamber").textContent = data.profile === "sauna" ? tr("Sonda 1 · plná") : tr("V udírně · plná");
         document.querySelector(".legend-ambient").textContent = data.profile === "sauna" ? tr("Sonda 2 · čárkovaná") : tr("Venku · čárkovaná");
@@ -229,14 +262,14 @@ function mountHistory() {
         from.value = "0";
         to.value = to.max;
       }
-      events = cursor ? [...events, ...data.events.items] : data.events.items;
-      eventAfter = data.events.next_after;
+      events = allEvents;
       exportLink.href = "/export/" + encodeURIComponent(identifier) + "/csv";
       exportLink.hidden = false;
       exportJSON.href = "/export/" + encodeURIComponent(identifier) + "/json";
       exportJSON.hidden = false;
       timeline.hidden = false;
-      status.textContent = tr("Okno ") + cursors.length + (cursor ? tr(" · další stránka událostí") : "") +
+      windowTitle = tr("Celá dávka");
+      warnings =
         (data.unknown_gap ? tr(" · doba přerušení po restartu není známá") : "") +
         (projected.missingTime ? tr(" · část starších vzorků nemá ověřitelné pořadí v čase dávky") : "");
       render();
@@ -246,31 +279,32 @@ function mountHistory() {
         ? tr("Spojení se přerušilo. Zkus historii načíst znovu.")
         : error.message;
     } finally {
-      clearTimeout(timeout);
       if (pending === request) controls(false);
     }
   }
 
-  function range(start, end) {
+  function range(start, end, title) {
     const first = points.findIndex(point => point.x >= start);
     const last = points.findLastIndex(point => point.x <= end);
     if (first < 0 || last < first) return;
+    windowTitle = title;
     from.value = String(first);
     to.value = String(last);
     render();
   }
 
-  whole.addEventListener("click", () => range(-Infinity, Infinity));
+  whole.addEventListener("click", () => range(-Infinity, Infinity, whole.textContent));
   recent.addEventListener("click", () => {
-    if (points.length) range(points.at(-1).x - 1800, Infinity);
+    if (points.length) range(points.at(-1).x - 1800, Infinity, recent.textContent);
   });
   around.addEventListener("click", () => {
     const refuel = events.findLast(event => event.kind === "intervention" && event.reason === "refuel" &&
       Number.isFinite(event.session_elapsed_s));
-    if (refuel) range(refuel.session_elapsed_s - 300, refuel.session_elapsed_s + 300);
+    if (refuel) range(refuel.session_elapsed_s - 300, refuel.session_elapsed_s + 300, around.textContent);
   });
   let frame;
   function scheduleRender() {
+    windowTitle = tr("Vlastní rozsah grafu");
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(render);
   }
@@ -284,16 +318,11 @@ function mountHistory() {
   });
   session.addEventListener("change", () => {
     exportLink.hidden = exportJSON.hidden = true;
-    cursors = [0];
-    nextAfter = eventAfter = null;
-    load(cursors);
+    load();
   });
-  previous.addEventListener("click", () => load(cursors.slice(0, -1)));
-  next.addEventListener("click", () => load([...cursors, nextAfter]));
-  reload.addEventListener("click", () => load(cursors));
-  more.addEventListener("click", () => load(cursors, eventAfter));
-  load(cursors);
+  reload.addEventListener("click", () => load());
+  load();
 }
 
 if (typeof document !== "undefined") mountHistory();
-if (typeof module !== "undefined") module.exports = {projectHistory, historySegments, historyStats};
+if (typeof module !== "undefined") module.exports = {projectHistory, historySegments, historyStats, historyBounds};

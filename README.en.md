@@ -4,13 +4,13 @@
 
 [Česky](README.md) · [Install on a Pi](docs/INSTALL_PI.en.md) · [Settings and help](docs/USE_PI.en.md) · [MIT license](LICENSE)
 
-**[Version 0.3.2](https://github.com/voldzi/Smoker/releases/tag/v0.3.2)** · [Upgrade from 0.3.1](docs/INSTALL_PI.en.md#upgrade)
+**Raspberry Pi 0.4.0** · [Release and download](https://github.com/voldzi/Smoker/releases/tag/v0.4.0) · [Upgrade from 0.3.2](docs/INSTALL_PI.en.md#upgrade) · [Screenshots on VCode](https://vcode.zeleznalady.cz/en/apps/udirna/)
 
-History now shows the end of a session even when the event was logged just after the timer stopped. The fix also applies to past batches. Saved readings, probe assignments and pairing stay intact.
+Check freshness and Pi power before measuring. After you log a wood addition the Pi learns how long the chamber takes to respond. Predictions run locally. History loads the whole batch. [Wi-Fi setup and private QR code](docs/INSTALL_PI.en.md#wi-fi).
 
-![Simulator showing an active Pastrami batch, both probe readings, sample ages, fuel controls and temperature limits.](docs/images/monitor.en.png)
+![English web overview of a demo batch with chamber and second probe temperatures and the session chart.](docs/images/monitor.en.png)
 
-*The web interface running in the simulator. The demo deliberately flags the wall clock as unverified. Session duration is measured separately.*
+*The Raspberry Pi 0.4.0 web interface with demo data.*
 
 ## Where to start
 
@@ -24,11 +24,9 @@ History now shows the end of a session even when the event was logged just after
 
 ## Run the demo
 
-On macOS or Linux, install Git, Python **3.11–3.14** and the `venv` module. Run these commands in the same terminal. The demo listens only on your computer.
+From the extracted folder containing this README, run these commands in one terminal on macOS or Linux. Use Python **3.11 to 3.14** with `venv`. The demo listens only on this computer.
 
 ```sh
-git clone --depth 1 --branch v0.3.2 https://github.com/voldzi/Smoker.git Smoker-0.3.2 &&
-cd Smoker-0.3.2 &&
 python3 -m venv .venv &&
 .venv/bin/python -m pip install -r requirements.lock &&
 PYTHONPATH=src .venv/bin/python -m simulator.run --speed 30
@@ -58,7 +56,7 @@ This is a monitoring tool. It cannot control a fire or heater. The example tempe
 | Companion apps | `https://<Pi-IP>:8444` | Bonjour or manual address and separate app password |
 | Internal API | `http://127.0.0.1:8765` | Pi loopback only, separate token |
 
-The browser works on its own. Optional iPhone (iOS 18+) and Apple TV (tvOS 18+) clients use the same data. This repository includes the Pi service, web interface, tools, MQTT example and API specifications. The Apple client source code is outside this repository.
+The browser works on its own. The upcoming **Udírna 1.4.0 for iPhone (iOS 18+)** and **Udírna 1.4.0 for Apple TV (tvOS 18+)** read the same data from the Pi. This repository includes the Pi service, web interface, tools, an MQTT example and the API specifications.
 
 **Keep the ports private.** Use your VPN for remote access. Weather is off by default. Enabling it sends the selected coordinates to Open-Meteo. The optional MQTT bridge publishes data to the broker you configure. [Backups and data management](docs/USE_PI.en.md)
 

@@ -6,6 +6,7 @@ After=network.target
 Type=simple
 User=udirna
 Group=udirna
+SupplementaryGroups=video
 StateDirectory=udirna
 StateDirectoryMode=0700
 UMask=0077

@@ -14,6 +14,38 @@ Přepínej profil **Udírna** nebo **Sauna** po ukončení rozpracované seance.
 
 Web nabízí CSV a JSON. iPhone umí sdílet CSV. Apple TV zobrazuje souhrn, graf a události. Oznámení ze standardní iPhone aplikace fungují při otevřené aplikaci a živém spojení s Pi.
 
+## Než přiložíš
+
+- Zkontroluj čerstvost obou teplot a napájení. Aktuální podpětí a starší výpadek mají odlišné hlášení. Bez diagnostiky zůstane stav neznámý. Z USB napájení nelze vyčíst zbývající hodiny powerbanky.
+- Pokud nevíš, která sonda je která, mimo dávku spusť rozpoznání. Zahřej v dlani jen jednu studenou sondu. Pi porovná odezvu s druhou sondou. Návrh vždy zkontroluj a potvrď. U horké sondy počkej, až vychladne.
+- **Předstih upozornění** určuje, kolik minut před odhadovaným poklesem k dolní mezi se má ozvat upozornění. **Cesta k udírně** je doba, kterou potřebuješ na cestu. **Pauza po přiložení nebo otevření** dává teplotě čas se ustálit.
+- Během stabilního ochlazování Pi odhaduje vhodnou dobu kontroly paliva. Počítá s cestou a reakcí po přiložení. Zpočátku používá pětiminutovou rezervu na reakci. Až získá alespoň tři spolehlivé srovnatelné odezvy, začne používat jejich medián. Zaznamenej skutečný čas přiložení. Další zásah nebo výpadek sondy může učení přerušit.
+- Na webu otevři **Nastavení → Pokročilé → Přesnost odhadů**. Uvidíš, o kolik minut se oba výpočty v průměru spletly. Dosažení dolní meze a reakce po přiložení se hodnotí zvlášť. Po přiložení už nelze ověřit, kdy by teplota bez zásahu klesla. Kvůli statistikám přiložení neodkládej.
+- **Okolo přiložení** ukáže pět minut před posledním přiložením i po něm. **Celá dávka** vrátí celý rozsah. Zjednodušený graf zachovává krajní hodnoty. Souhrn používá platná měření.
+- Na soukromém zařízení lze během jedné dávky zapnout dlouhé sledování webu. Po 30 minutách je přístup jen pro čtení, maximálně 18 hodin. Pro změnu se přihlas znovu. Na podporovaném Pi najdeš po ukončení měření v Nastavení samostatné potvrzené vypnutí. Běžná instalace bez systémové správy tlačítko nenabízí.
+
+### Telefon a televize
+
+Apple TV během živé dávky na přehledu potlačuje spořič, pokud ponecháš tuto možnost zapnutou. Po minutě nečinnosti utlumí ovládací prvky. Alarm je znovu zvýrazní. V historii, na pozadí nebo při delším výpadku spojení opět rozhoduje systém.
+
+### Napájení, hodiny a profil Sauna
+
+Při podpětí zkontroluj zdroj a kabel. Na iPhonu zvol **Nastavení → Napájení Pi → Ztišit podpětí**, na Apple TV **Nastavení → Zařízení → Ztišit podpětí na této TV**. Na webu je pod přehledem teplot volba pro stručné upozornění. Každé zařízení nebo prohlížeč má vlastní volbu. Malý ukazatel, diagnostika a ostatní alarmy zůstávají. Stejnou volbou obnovíš plné upozornění.
+
+Systémová synchronizace na Raspberry Pi OS probíhá přes službu `systemd-timesyncd`. Po startu jí dej čas na spojení s časovým serverem. Příkaz `timedatectl status` ukáže stav synchronizace a časové pásmo. Pokud je Pi offline a nabízí ruční nastavení, předej mu čas z telefonu. Starší neověřené údaje tím nezměníš.
+
+Po ukončení měření můžeš změnit společný profil pro všechna připojená zařízení. **Sauna** ukazuje dvě teploty a jejich rozdíl. Po spuštění rovnou zaznamenává měření. Předchozí historie zůstane uložená. V Sauně chybí hlídání horní teplotní meze, přikládání, jeho předpověď i asistent pro uzení. Pro ochranu před přehřátím použij samostatné zabezpečení sauny.
+
+### Volitelná AI na iPhonu
+
+Výchozí stav je vypnuto. Pi samo počítá odhad i alarmy.
+
+1. V **Nastavení → Volitelná AI** zvol **Použít adresu OpenAI** nebo zadej HTTPS adresu důvěryhodné brány končící na `/chat/completions`. Použij vlastní klíč určený pro tuto službu. Přihlášení do ChatGPT nebo Codexu samo nestačí.
+2. Klepni na **Načíst dostupné modely**. Poskytovatel dostane klíč pro ověření, bez měření. Vyber textový model podporující Chat Completions. Pokud seznam chybí, napiš název ručně. Zvol **Odeslat zkušební dotaz bez měření** a po úspěšné zkoušce **Uložit a zapnout**. Klíč zůstane v Klíčence iPhonu, v nastavení ho můžeš odstranit.
+3. Při chladnutí s platným odhadem nebo v úplné historii ukončeného uzení otevři **Co je důležité? · AI**. Zkontroluj cílovou adresu a souhrn, pak klepni na **Odeslat jednou**. Asistent vybírá jedno vysvětlení z ověřených údajů. Ke každému dalšímu odeslání je potřeba nové potvrzení. Poskytovatel může požadavek uložit a zpoplatnit.
+
+[Připojení Wi-Fi](INSTALL_PI.cs.md#wi-fi)
+
 ## Místní síť a VPN
 
 Služba naslouchá na IP adrese zvolené při instalaci. Servisní web v **Povolených sítích** umožňuje přidat klientskou podsíť již spravované VPN. Změnu prováděj z domácí sítě. Přes VPN použij ručně zadanou nebo uloženou IP adresu Pi. Web i API mají vlastní ověření přístupu. Vzdálený přístup veď přes VPN a porty nech jen v privátní síti.
@@ -55,6 +87,6 @@ sudo /opt/udirna/venv/bin/python -m udirna.run backup \
 
 Příkaz kontroluje integritu kopie pomocí SQLite. Při dalším spuštění stejný cíl přepíše, proto použij pro každou zálohu vlastní název. Uchovej i chráněnou kopii adresáře `/etc/udirna` mimo kartu. Pro ověření obnovy pracuj s kopií v odděleném prostředí.
 
-Pro přechod z 0.3.1 na 0.3.2 použij [postup se zálohou, kontrolou a návratem](INSTALL_PI.cs.md#aktualizace).
+Pro přechod z 0.3.2 na 0.4.0 použij [postup se zálohou, kontrolou a návratem](INSTALL_PI.cs.md#aktualizace).
 
 Mimo aktivní dávku zastav službu, nainstaluj nové vydání do stávajícího prostředí a službu znovu spusť. Pro návrat použij archiv předchozího vydání. Při obnově samotné databáze službu nejprve zastav a odděleně zachovej její poslední data. Do veřejných hlášení problémů patří verze, popis a relevantní stav. Konfigurace obsahující hesla, klíče a zálohu historie patří do soukromého úložiště.

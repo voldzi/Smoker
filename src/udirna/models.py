@@ -46,6 +46,7 @@ class Settings(StrictModel):
     limits_confirmed: bool = False
     interval_s: int = Field(default=5, ge=3, le=15)
     stale_s: int = Field(default=30, ge=10, le=180)
+    walk_min: int = Field(default=3, ge=0, le=30)
     horizon_min: FiniteFloat = Field(default=10, ge=1, le=30)
     slope_threshold_c_min: FiniteFloat = Field(default=-0.2, ge=-10, lt=0)
     max_rmse_c: FiniteFloat = Field(default=1.5, gt=0, le=10)

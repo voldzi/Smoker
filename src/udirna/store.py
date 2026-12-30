@@ -59,8 +59,15 @@ class Store:
         # Forecasts are sparse in the audit. Match the same prefix as fuel_results.
         self.db.execute("""CREATE INDEX IF NOT EXISTS events_fuel_results ON events(seq)
                            WHERE payload GLOB '{"event":"fuel_forecast_result",*'""")
+        self.db.execute("""CREATE INDEX IF NOT EXISTS events_fuel_response ON events(seq)
+                           WHERE payload GLOB '{"event":"fuel_response",*'""")
         self.db.execute("CREATE TABLE IF NOT EXISTS network_settings "
                         "(id INTEGER PRIMARY KEY CHECK (id = 1), vpn TEXT)")
+        # Version 0.3.2 strictly validates equipment.settings and rewrites it on
+        # startup. Keep new preferences outside that object, in the same transaction.
+        self.db.execute("CREATE TABLE IF NOT EXISTS fuel_preferences "
+                        "(id INTEGER PRIMARY KEY CHECK (id = 1), walk_min INTEGER NOT NULL "
+                        "CHECK (walk_min BETWEEN 0 AND 30))")
 
     def vpn_network(self, default: IPv4Network | None) -> IPv4Network | None:
         row = self.db.execute("SELECT vpn FROM network_settings WHERE id=1").fetchone()
@@ -80,10 +87,22 @@ class Store:
             self.db.execute("BEGIN IMMEDIATE")
             yield
 
+    def fuel_responses(self) -> list:
+        rows = self.db.execute(
+            "SELECT e.payload FROM events e JOIN sessions s ON s.id=e.session_id "
+            "WHERE json_extract(s.payload,'$.state')='FINISHED' "
+            "AND coalesce(json_extract(s.payload,'$.history_incomplete'),0)=0 "
+            "AND coalesce(json_extract(s.payload,'$.unknown_gap'),0)=0 "
+            """AND e.payload GLOB '{"event":"fuel_response",*' ORDER BY e.seq DESC LIMIT 200"""
+        )
+        return [json.loads(row[0]) for row in rows]
+
     def fuel_results(self, exclude_session: str) -> list:
         rows = self.db.execute(
             "SELECT e.payload FROM events e JOIN sessions s ON s.id=e.session_id "
             "WHERE e.session_id<>? AND json_extract(s.payload,'$.state')='FINISHED' "
+            "AND coalesce(json_extract(s.payload,'$.history_incomplete'),0)=0 "
+            "AND coalesce(json_extract(s.payload,'$.unknown_gap'),0)=0 "
             """AND e.payload GLOB '{"event":"fuel_forecast_result",*' ORDER BY e.seq DESC LIMIT 200""",
             (exclude_session,),
         )
@@ -128,11 +147,21 @@ class Store:
     def restore(self) -> dict | None:
         """Načte poslední potvrzený stav zařízení."""
         row = self.db.execute("SELECT payload FROM equipment WHERE id=1").fetchone()
-        return json.loads(row[0]) if row else None
+        if not row:
+            return None
+        state = json.loads(row[0])
+        preference = self.db.execute("SELECT walk_min FROM fuel_preferences WHERE id=1").fetchone()
+        if preference:
+            state["settings"]["walk_min"] = preference[0]
+        return state
 
     def save(self, state: dict, session: dict | None, rows: list[dict], events: list[dict]):
         """Promítne stav, vzorky a audit do jedné otevřené transakce."""
-        self.db.execute("INSERT OR REPLACE INTO equipment VALUES (1, ?)", (encoded(state),))
+        settings = state["settings"].copy()
+        walk = settings.pop("walk_min")
+        self.db.execute("INSERT INTO fuel_preferences VALUES (1, ?) ON CONFLICT(id) DO UPDATE "
+                        "SET walk_min=excluded.walk_min WHERE walk_min<>excluded.walk_min", (walk,))
+        self.db.execute("INSERT OR REPLACE INTO equipment VALUES (1, ?)", (encoded(state | {"settings": settings}),))
         if session:
             self.db.execute("INSERT OR REPLACE INTO sessions VALUES (?, ?)", (session["id"], encoded(session)))
         self.db.executemany("INSERT INTO samples VALUES (?, ?, ?, ?)",

@@ -70,7 +70,10 @@ def prepare(directory: Path, database: Path, *, ip: str, network: str, chamber: 
         staged = Path(temp) / "config"
         staged.mkdir(mode=0o700)
         create_certificates(staged, str(lan.ip))
-        (staged / "runtime.json").write_text(runtime.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        # The default walk time is supplied by the app and stored in SQLite.
+        # Omitting it here keeps this file readable after a 0.3.2 rollback.
+        config = runtime.model_dump_json(indent=2, exclude={"setup": {"walk_min"}})
+        (staged / "runtime.json").write_text(config + "\n", encoding="utf-8")
         (staged / "service-password").write_text(service_password + "\n", encoding="ascii")
         for filename in ("runtime.json", "service-password", "app.key.pem", "web.key.pem"):
             (staged / filename).chmod(0o600)
@@ -97,6 +100,7 @@ def main():
     setup.add_argument("--name", default="Udírna")
     setup.add_argument("--timezone")
     credentials = actions.add_parser("credentials", help="Show secrets in a local terminal / Zobrazit hesla v terminálu")
+    credentials.add_argument("--qr", action="store_true", help="Private QR code / Soukromý QR kód")
     credentials.add_argument("--directory", type=Path, default=Path("/etc/udirna"))
     args = parser.parse_args()
     os.umask(0o077)
@@ -113,6 +117,10 @@ def main():
             if lan is None:
                 parser.exit(2, "LAN is not configured / Místní síť není nastavena.\n")
             print(f"App address / Adresa aplikace: {lan.ip}:{lan.port}")
+            if args.qr:
+                subprocess.run(["qrencode", "-t", "ANSIUTF8"], check=True,
+                               input=f"UDIRNA1|{lan.ip}:{lan.port}|{lan.token}".encode())
+                return
             print(f"App password / Heslo aplikace: {lan.token}")
             print("Service password / Servisní heslo: " + (args.directory / "service-password").read_text().strip())
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
